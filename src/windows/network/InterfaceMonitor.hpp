@@ -92,7 +92,7 @@ private:
   std::map<Address, IpAddressInfo> _Addresses;
   std::map<InterfaceKey, InterfaceInfo> _Interfaces;
   Omni::Fiber::ExternalQueue<Task> _TaskQueue;
-  base::ComponentLogger _Logger{boost::log::keywords::channel = "InterfaceMonitor"};
+  mutable base::ComponentLogger _Logger{boost::log::keywords::channel = "InterfaceMonitor"};
 };
 
 } // namespace gh::windows::network

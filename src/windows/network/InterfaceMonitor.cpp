@@ -63,6 +63,7 @@ auto InterfaceMonitor::GetAddressInfo(const Address& address) const -> std::opti
   if (iterator != _Addresses.end()) {
     return iterator->second;
   }
+  BOOST_LOG_SEV(_Logger, boost::log::trivial::warning) << "Address info not found for " << FormatAddress(address);
   return std::nullopt;
 }
 
