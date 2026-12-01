@@ -85,7 +85,7 @@ class MockSelector : public ConnectionTracker::Selector {
 public:
   explicit MockSelector(ConnectionMark& result) : Result(&result) {}
 
-  auto Select(const ConnectionTracker::ConnectionKey&) -> Action override {
+  auto Select(const ConnectionTracker::ConnectionKey&) -> std::optional<Action> override {
     return ConnectionTracker::Selector::Action(CloneResult());
   }
 
@@ -103,7 +103,7 @@ private:
 class ConstantSelector : public ConnectionTracker::Selector {
 public:
   explicit ConstantSelector(ConnectionMark& mark) : _Mark(mark) {}
-  auto Select(const ConnectionTracker::ConnectionKey&) -> Action override {
+  auto Select(const ConnectionTracker::ConnectionKey&) -> std::optional<Action> override {
     return ConnectionTracker::Selector::Action(std::make_unique<ReferenceMark>(_Mark));
   }
 
@@ -471,7 +471,7 @@ public:
   SnatSelector(ConnectionMark& mark, ConnectionTracker::Selector::Action::Snat4 snat)
       : _Mark(mark), _Snat(std::move(snat)) {}
 
-  auto Select(const ConnectionTracker::ConnectionKey&) -> Action override {
+  auto Select(const ConnectionTracker::ConnectionKey&) -> std::optional<Action> override {
     return Action(std::make_unique<ReferenceMark>(_Mark), _Snat);
   }
 
@@ -670,7 +670,7 @@ public:
   Snat6Selector(ConnectionMark& mark, ConnectionTracker::Selector::Action::Snat6 snat)
       : _Mark(mark), _Snat(std::move(snat)) {}
 
-  auto Select(const ConnectionTracker::ConnectionKey&) -> Action override {
+  auto Select(const ConnectionTracker::ConnectionKey&) -> std::optional<Action> override {
     return Action(std::make_unique<ReferenceMark>(_Mark), _Snat);
   }
 
@@ -738,6 +738,52 @@ TEST(ConnectionTrackerTest, SnatOutputAndInputIPv6) {
     auto errStop = co_await tracker->Stop();
     EXPECT_FALSE(errStop);
 
+    testPassed = true;
+    co_return;
+  });
+
+  io.restart();
+  io.run();
+  EXPECT_TRUE(testPassed);
+}
+
+TEST(ConnectionTrackerTest, DropSelectorDoesNotTrackEntry) {
+  class DropSelector : public ConnectionTracker::Selector {
+  public:
+    auto Select(const ConnectionTracker::ConnectionKey&) -> std::optional<Action> override {
+      Calls++;
+      return std::nullopt;
+    }
+    int Calls = 0;
+  };
+
+  boost::asio::io_context io;
+  Omni::Fiber::AsioExecutor executor(io.get_executor());
+  Omni::Fiber::Manager manager(executor);
+  bool testPassed = false;
+
+  manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
+    auto tracker = std::make_shared<ConnectionTracker>(io.get_executor());
+    EXPECT_FALSE(co_await tracker->Start());
+
+    DropSelector dropSelector;
+    auto pOut = CreatePacket(test::captured::Ip6TcpSyn);
+
+    auto resOut = tracker->LookupAndUpdate<ConnectionTracker::ConnectionDirectionOutput>(pOut, dropSelector);
+    EXPECT_FALSE(resOut.has_value());
+    EXPECT_EQ(resOut.error(), Error(AppMinorErrorCategory::kPacketDropped));
+    EXPECT_EQ(dropSelector.Calls, 1);
+    EXPECT_TRUE(tracker->GetConnections().empty());
+
+    auto pIn = CreatePacket(test::captured::Ip6TcpSynAck);
+
+    auto resIn = tracker->LookupAndUpdate<ConnectionTracker::ConnectionDirectionInput>(pIn, dropSelector);
+    EXPECT_FALSE(resIn.has_value());
+    EXPECT_EQ(resIn.error(), Error(AppMinorErrorCategory::kPacketDropped));
+    EXPECT_EQ(dropSelector.Calls, 2);
+    EXPECT_TRUE(tracker->GetConnections().empty());
+
+    EXPECT_FALSE(co_await tracker->Stop());
     testPassed = true;
     co_return;
   });

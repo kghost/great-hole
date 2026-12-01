@@ -199,11 +199,12 @@ struct CallbackArgs {
   uint8_t Protocol = 0;
 };
 
-class CallbackSelector : public ConnectionTracker::Selector {
+class CallbackSelector : public RoutingMode {
 public:
   CallbackSelector(std::vector<CallbackArgs>& invocations) : _Invocations(invocations) {}
 
-  auto Select(const ConnectionTracker::ConnectionKey& key) -> Action override {
+  auto SelectOutput(const ConnectionTracker::ConnectionKey& key)
+      -> std::optional<ConnectionTracker::Selector::Action> override {
     std::visit(
         Overload{[this](const ConnectionTracker::Ip4TcpKey& k) {
                    _Invocations.push_back(
@@ -231,17 +232,34 @@ public:
         std::make_unique<VpnClientMultiChannel::Mark>(VpnClientMultiChannel::Mark::Discard{}));
   }
 
+  auto SelectInput(const ConnectionTracker::ConnectionKey&, const std::weak_ptr<VpnClientMultiChannelSession>& session)
+      -> std::optional<ConnectionTracker::Selector::Action> override {
+    return ConnectionTracker::Selector::Action(
+        std::make_unique<VpnClientMultiChannel::Mark>(VpnClientMultiChannel::Mark::RouteVia{session}));
+  }
+
 private:
   std::vector<CallbackArgs>& _Invocations;
 };
 
-class RoutingSelector : public ConnectionTracker::Selector {
+class RoutingSelector : public RoutingMode {
 public:
-  RoutingSelector(std::shared_ptr<VpnClientMultiChannelSession>& resolvedSession, int& selectorCalls)
-      : _ResolvedSession(resolvedSession), _SelectorCalls(selectorCalls) {}
+  RoutingSelector(std::shared_ptr<VpnClientMultiChannelSession>& resolvedSession, int& selectorCalls,
+                  bool dropUnmatchedInput = false)
+      : _ResolvedSession(resolvedSession), _SelectorCalls(selectorCalls), _DropUnmatchedInput(dropUnmatchedInput) {}
 
-  auto Select(const ConnectionTracker::ConnectionKey&) -> Action override {
+  auto SelectOutput(const ConnectionTracker::ConnectionKey&)
+      -> std::optional<ConnectionTracker::Selector::Action> override {
     return ConnectionTracker::Selector::Action(Handle());
+  }
+
+  auto SelectInput(const ConnectionTracker::ConnectionKey&, const std::weak_ptr<VpnClientMultiChannelSession>& session)
+      -> std::optional<ConnectionTracker::Selector::Action> override {
+    if (_DropUnmatchedInput) {
+      return std::nullopt;
+    }
+    return ConnectionTracker::Selector::Action(
+        std::make_unique<VpnClientMultiChannel::Mark>(VpnClientMultiChannel::Mark::RouteVia{session}));
   }
 
 private:
@@ -255,6 +273,7 @@ private:
 
   std::shared_ptr<VpnClientMultiChannelSession>& _ResolvedSession;
   int& _SelectorCalls;
+  bool _DropUnmatchedInput;
 };
 
 class MockDataPlaneCallbacks : public Interface::DataPlaneCallbacks {
@@ -1077,6 +1096,98 @@ TEST(VpnClientMultiChannelTest, SessionPersistenceAcrossStartStopCycles) {
     connTrack->UnregisterChannel(sessionWeak);
     EXPECT_TRUE(sessionWeak.expired());
 
+    co_await udpClient->Stop();
+    co_await current.WaitAll();
+
+    testPassed = true;
+    co_return;
+  });
+
+  io.restart();
+  io.run();
+  EXPECT_TRUE(testPassed);
+}
+
+TEST(VpnClientMultiChannelTest, DropUnmatchedInputPacketDoesNotStallPipeline) {
+  boost::asio::io_context io;
+  Omni::Fiber::AsioExecutor executor(io.get_executor());
+  Omni::Fiber::Manager manager(executor);
+
+  std::shared_ptr<VpnClientMultiChannelSession> resolvedSession;
+  int selectorCalls = 0;
+  RoutingSelector selector(resolvedSession, selectorCalls, /*dropUnmatchedInput=*/true);
+  auto tracker = std::make_shared<ConnectionTracker>(io.get_executor());
+  auto mockTun = std::make_shared<MockEndpoint>();
+  MockDataPlaneCallbacks callbacks;
+  auto connTrack = std::make_shared<VpnClientMultiChannel>(io.get_executor(), callbacks, tracker, selector);
+
+  bool testPassed = false;
+
+  manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
+    auto& current = co_await Omni::Fiber::GetCurrentOmniFiber();
+    auto udpServer = std::make_shared<UdpDynMux>(
+        io.get_executor(), boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
+    auto udpClient = std::make_shared<UdpDynMux>(
+        io.get_executor(), boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
+
+    EXPECT_FALSE(co_await connTrack->Start(mockTun, udpServer, std::vector<std::shared_ptr<Filter>>{}));
+    EXPECT_FALSE(co_await udpClient->Start());
+
+    UdpDynMux::PskType psk = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    auto sessionWeak = connTrack->RegisterChannel(psk, "127.0.0.1:0");
+    resolvedSession = sessionWeak.lock();
+    co_await connTrack->StartChannel(sessionWeak);
+
+    TestTarget clientTarget;
+    auto resolver = std::make_shared<ResolverStaticEndpoint>(udpServer->LocalEndpoint());
+    auto clientChannel = co_await udpClient->CreateChannel(psk, clientTarget, resolver);
+    EXPECT_NE(clientChannel, nullptr);
+
+    while (!resolvedSession->State.template IsState<VpnClientMultiChannelSession::State::kRunning>()) {
+      boost::asio::steady_timer waitTimer(io.get_executor());
+      waitTimer.expires_after(std::chrono::milliseconds(10));
+      co_await waitTimer.async_wait(Omni::Fiber::AsioUseFiber);
+    }
+
+    Cancel cancelObj;
+
+    // 1. Send an unsolicited inbound UDP packet (misses conntrack -> SelectInput returns std::nullopt -> dropped)
+    {
+      auto srcIp = boost::asio::ip::make_address_v4("10.0.0.99");
+      auto dstIp = boost::asio::ip::make_address_v4("10.0.0.2");
+      auto unsolicited = CreateTestIPv4Packet(srcIp, dstIp, 17, CreateUdpPayload(9999, 8888));
+      EXPECT_FALSE(co_await clientChannel->Write(unsolicited, cancelObj));
+    }
+
+    // 2. Establish a tracked outbound connection, then send a matching inbound reply
+    {
+      auto localIp = boost::asio::ip::make_address_v4("10.0.0.2");
+      auto remoteIp = boost::asio::ip::make_address_v4("10.0.0.1");
+      auto outbound = CreateTestIPv4Packet(localIp, remoteIp, 17, CreateUdpPayload(6000, 5000));
+      mockTun->PushRead(std::move(outbound));
+
+      Packet rxClient;
+      EXPECT_FALSE(co_await clientChannel->Read(rxClient, cancelObj));
+      EXPECT_EQ(selectorCalls, 1);
+
+      auto reply = CreateTestIPv4Packet(remoteIp, localIp, 17, CreateUdpPayload(5000, 6000));
+      auto replySize = reply.DataSize();
+      EXPECT_FALSE(co_await clientChannel->Write(reply, cancelObj));
+
+      // The first packet delivered to mockTun MUST be the matched reply, NOT the dropped unsolicited packet!
+      Packet rxTun = co_await mockTun->PopWrite(cancelObj);
+      EXPECT_EQ(rxTun.DataSize(), replySize);
+      auto ip4Src = boost::asio::ip::make_address_v4(
+          (static_cast<uint32_t>(rxTun.Data()[12]) << 24) | (static_cast<uint32_t>(rxTun.Data()[13]) << 16) |
+          (static_cast<uint32_t>(rxTun.Data()[14]) << 8) | static_cast<uint32_t>(rxTun.Data()[15]));
+      EXPECT_EQ(ip4Src, remoteIp);
+    }
+
+    // Verify only the 1 legitimate outbound connection is in conntrack
+    EXPECT_EQ(tracker->GetConnections().size(), 1U);
+
+    co_await udpClient->RemoveChannel(clientChannel);
+    co_await connTrack->Stop();
     co_await udpClient->Stop();
     co_await current.WaitAll();
 

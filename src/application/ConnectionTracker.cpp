@@ -340,7 +340,15 @@ auto ConnectionTracker::LookupAndUpdate(Packet& packet, ConnectionTracker::Selec
             }
           }
 
-          auto action = selector.Select(connKey);
+          auto actionOpt = selector.Select(connKey);
+          if (!actionOpt.has_value()) {
+            return std::unexpected(Error(AppMinorErrorCategory::kPacketDropped));
+          }
+          auto& action = actionOpt.value();
+          if constexpr (std::is_same_v<Direction, ConnectionDirectionInput>) {
+            assert(std::holds_alternative<std::monostate>(action.Nat) &&
+                   "SNAT action is only supported on output direction");
+          }
           ConnectionEntryPtr newEntry;
           auto natKey = std::visit( //
               Overload{

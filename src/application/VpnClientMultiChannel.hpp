@@ -20,6 +20,7 @@
 #include "Packet.hpp"
 #include "Pipeline.hpp"
 #include "RemoteCall.hpp"
+#include "RoutingMode.hpp"
 #include "ServiceBase.hpp"
 #include "StateMachine.hpp"
 
@@ -63,7 +64,7 @@ public:
   };
 
   VpnClientMultiChannel(boost::asio::any_io_executor executor, Interface::DataPlaneCallbacks& callbacks,
-                        std::shared_ptr<ConnectionTracker> tracker, ConnectionTracker::Selector& selector);
+                        std::shared_ptr<ConnectionTracker> tracker, RoutingMode& routingMode);
   ~VpnClientMultiChannel() override;
 
   VpnClientMultiChannel(const VpnClientMultiChannel&) = delete;
@@ -118,7 +119,7 @@ private:
   boost::asio::any_io_executor _Executor;
   Interface::DataPlaneCallbacks& _Callbacks;
   std::shared_ptr<ConnectionTracker> _ConnectionTracker;
-  ConnectionTracker::Selector& _Selector;
+  RoutingMode& _RoutingMode;
 
   std::set<std::shared_ptr<VpnClientMultiChannelSession>, std::owner_less<>> _Sessions;
   std::optional<RunningContext> _RunningContext;

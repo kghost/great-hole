@@ -8,27 +8,30 @@ This document describes the internal implementation details of the application m
 
 ### Data Structures
 
-Connections are categorized by keys derived from their protocol and address details:
+Connections are categorized by keys derived from their protocol and address details (`ConnectionKey = std::variant<Ip4TcpKey, Ip6TcpKey, Ip4UdpKey, Ip6UdpKey, IcmpKey, Icmp6Key>`):
 - **`Ip4TcpKey` / `Ip6TcpKey`**: Local & Remote IP address, Local & Remote Port.
 - **`Ip4UdpKey` / `Ip6UdpKey`**: Local & Remote IP address, Local & Remote Port.
 - **`IcmpKey` / `Icmp6Key`**: Local & Remote IP address, ICMP Identifier.
 
-Each lookup table is structured as a `std::set` using a transparent comparator `EntryCompare`:
-- `_Ip4TcpTable` / `_Ip6TcpTable`
-- `_Ip4UdpTable` / `_Ip6UdpTable`
-- `_IcmpTable` / `_Icmp6Table`
+Each tracked connection is stored as a `ConnectionEntryPtr` (`std::shared_ptr<TrackedConnectionEntry>`), where `TrackedConnectionEntry` is a `std::variant` over:
+- **`ConnectionEntry<Key>`** (`IsNat = false`): Holds the original `Key` and `State` (`GetOriginalKey()` and `GetReverseKey()` both return `Key`).
+- **`ConnectionNatEntry<Key>`** (`IsNat = true`): Holds both the original outbound `Key` and the SNAT-translated `NatKey` (`GetOriginalKey()` returns `Key`; `GetReverseKey()` returns `NatKey`).
+
+Every active entry is dual-indexed across two `std::set` tables using transparent comparators:
+- **`_OutputTable`** (`CompareByOutputKey`): Indexed by `GetOutputKey(*entry)` (`GetOriginalKey()`), used for `ConnectionDirectionOutput` lookups.
+- **`_InputTable`** (`CompareByInputKey`): Indexed by `GetInputKey(*entry)` (`GetReverseKey()`), used for `ConnectionDirectionInput` lookups (matching reverse/reply packets against `NatKey` when SNAT is active).
 
 #### Transparent Comparators
-`EntryCompare` allows looking up entries inside the `std::set` without creating complete entry objects, passing only the respective key structure.
+`CompareByOutputKey` and `CompareByInputKey` define `using is_transparent = void`, allowing lookups directly by `ConnectionKey` without allocating a `TrackedConnectionEntry`.
 
 ---
 
-### Lookup and Expiration Logic
+### Lookup, SNAT Translation, and Expiration Logic
 
 To prevent memory leaks and handle dead connections, entries are timed out and pruned.
 
 #### Background Pruner Loop
-`DoWork()` runs a loop that periodically (every 5 seconds) prunes expired entries from all tables. Each entry tracks its `LastActive` time.
+`DoWork()` runs a loop that periodically (every 5 seconds) prunes expired entries from both tables. Each entry tracks its `LastActive` time.
 
 #### Idle Timeouts
 - **TCP**:
@@ -44,15 +47,21 @@ To prevent memory leaks and handle dead connections, entries are timed out and p
 - Otherwise, the connection defaults to `SynTimeout` (60s).
 - Receiving RST (`kRst`) in either direction transitions the state to `kClosed`.
 
-#### Lookup-Time Validation
-When `LookupAndUpdate` is called:
-1. It looks up the key in the appropriate table.
-2. If found, it checks if the entry has expired based on its protocol-specific timeout.
-3. **Expired entries** are immediately erased from the table, and the packet is re-evaluated as a new connection (inserting it and querying the selector to choose new routing marks).
-4. **Active entries** are updated (`LastActive` set to `now`, TCP flags updated) and handled based on the lookup direction:
-   - **`Input` Direction (Incoming)**: The entry's `Result` is updated by querying the selector.
-   - **`Output` Direction (Outgoing)**: If the result is invalid (as checked by the virtual `Validate()` method of the mark), the selector is queried to select a new routing mark. Otherwise, the existing mark is returned.
-5. If key parsing fails (e.g. invalid packet) or lookup fails, `LookupAndUpdate` returns `std::unexpected` containing the error code.
+#### Lookup-Time Validation & SNAT
+When `LookupAndUpdate<Direction>(packet, selector)` is called:
+1. It parses the packet into a concrete key and selects `ThisDirectionTable` (`_OutputTable` for output, `_InputTable` for input) and `ThatDirectionTable` (the opposite table).
+2. For normal packets (`PacketType::kRealPacket`):
+   - If found in `ThisDirectionTable`, it checks `entry.State.IsExpired(now)` and `entry.State.ConnectionEntryMark->Validate()`.
+   - **Expired or invalid entries** are immediately erased from both `_OutputTable` and `_InputTable`, and the packet falls through to be re-evaluated as a new connection.
+   - **Active valid entries** refresh `LastActive = now`, update protocol state (`UpdateEntryState<Direction>`), apply SNAT if `entry.IsNat` (`Key -> NatKey` on output, `NatKey -> Key` on input via `ApplySnat`), and return `ConnectionEntryMark`.
+   - **Misses (or re-evaluated entries)** call `selector.Select(connKey)` to obtain `std::optional<Selector::Action>`:
+     - If `std::nullopt` is returned, **no entry is inserted** into either table and `LookupAndUpdate` returns `std::unexpected(Error(AppMinorErrorCategory::kPacketDropped))`.
+     - Otherwise, `Action` provides `Mark` plus optional `Snat4`/`Snat6` (SNAT is only valid on `ConnectionDirectionOutput`). If SNAT is configured and `BuildNatKey` succeeds, a `ConnectionNatEntry` is created; otherwise a `ConnectionEntry` is created. The new entry is inserted into both tables, SNAT is applied if applicable, and `action.Mark` is returned.
+3. For embedded ICMP error payloads (`PacketType::kIcmpInnerPacket`), it looks up the inverted key in `ThisDirectionTable` and returns `ConnectionEntryMark` if `entry.State.Validate(now)` succeeds (otherwise `kUnsupportedPacket`).
+4. If key parsing fails (e.g. invalid packet), `LookupAndUpdate` returns `std::unexpected` containing the error code.
+
+#### Connection Introspection (`GetConnections`)
+`ConnectionTracker::GetConnections()` iterates `_OutputTable` and returns `std::vector<TrackedEntry>`, where each `TrackedEntry` contains only the original outbound key (`GetOutputKey(*entryPtr)`) and the mark description string (`ConnectionEntryMark->GetDescription()`). Translated `NatKey` / SNAT info is not included in `TrackedEntry` or exposed through `TunnelDataPlane::GetConnections()` (`gh::Interface::TrackedConnectionInfo`).
 
 ---
 
@@ -61,13 +70,12 @@ When `LookupAndUpdate` is called:
 `ConnectionTracker` associates incoming ICMP error messages (such as Destination Unreachable) with their corresponding active UDP or TCP connections.
 
 #### Lambda-based Key Parsing
-`ParseConnectionKey` is a template method that accepts two direction template parameters (`KeyDirection` for key parsing, `ActionDirection` for action/return types) and a generic/auto callback `f`:
+`ParseConnectionKey` is a template method parameterized by `KeyDirection` and a generic callback `function`:
 ```cpp
-template <typename KeyDirection, typename ActionDirection, typename F>
-static std::expected<typename ActionDirection::ConnectionTrackerOutput, UnsupportedPacket>
-ParseConnectionKey(std::span<const uint8_t> p, bool truncated, F&& f);
+template <typename KeyDirection>
+static auto ParseConnectionKey(std::span<uint8_t> packet, PacketType type, auto&& function) -> Result;
 ```
-Rather than returning a variant (which requires runtime overhead and `std::visit` dispatching), it constructs the concrete key statically (e.g. `Ip4TcpKey`) and invokes the callback `f(key)` directly. This avoids variant wrapping/unwrapping and provides compile-time specialization. Returning `std::expected` allows propagating key-parsing failures (e.g. `UnsupportedPacket`) and recursion errors cleanly without having to match callback return types across recursive boundaries (such as ICMP Destination Unreachable payload recursion).
+Rather than returning a variant (which requires runtime overhead and `std::visit` dispatching), it constructs the concrete key statically (e.g. `Ip4TcpKey`) and invokes `function(parsedKey, packetType, keyExtra)` directly. This avoids variant wrapping/unwrapping and provides compile-time specialization. Returning `Result` (`std::expected<std::shared_ptr<ConnectionMark>, ErrorCode>`) propagates parsing failures cleanly across recursive boundaries (such as ICMP Destination Unreachable payload recursion).
 
 #### ICMP Key Parsing Workflow
 1. `ParseConnectionKey` inspects the ICMP payload.
@@ -78,13 +86,30 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
 
 ---
 
-## VpnClientMultiChannel & TunnelDataPlane Architecture
+## VpnClientMultiChannel, RoutingMode & TunnelDataPlane Architecture
 
-`TunnelDataPlane` constructs and owns a single `VpnClientMultiChannel` (`_Client`) instance alongside `ConnectionTracker` (`_ConnectionTracker`) for the entire lifetime of the `TunnelDataPlane` object. `VpnClientMultiChannel` manages multiple parallel VPN connection sessions (`_Sessions`) mapped to virtual network interfaces or specific remote endpoints.
+`TunnelDataPlane` constructs and owns a single `ConnectionTracker` (`_ConnectionTracker`), a platform-specific `RoutingMode` (`_RoutingMode`), and a `VpnClientMultiChannel` (`_Client`) instance for its entire lifetime. `VpnClientMultiChannel` manages multiple parallel VPN connection sessions (`_Sessions`) mapped to virtual network interfaces or specific remote endpoints.
+
+### `RoutingMode` Architecture (`RoutingMode.hpp`, `RoutingModeTun.hpp/.cpp`, `RoutingModeWinDivert.hpp/.cpp`)
+
+`RoutingMode` encapsulates all mode-specific packet routing, NAT configuration, input/output selector logic, and platform endpoint creation:
+- **Zero-Allocation Direction-Aware Selection**:
+  - `SelectOutput(const ConnectionTracker::ConnectionKey& key) -> std::optional<ConnectionTracker::Selector::Action>`
+  - `SelectInput(const ConnectionTracker::ConnectionKey& key, const std::weak_ptr<VpnClientMultiChannelSession>& session) -> std::optional<ConnectionTracker::Selector::Action>`
+  - Stack-allocated `RoutingMode::OutputSelector` and `RoutingMode::InputSelector` adapters implement `ConnectionTracker::Selector` without heap allocation.
+- **`TunRoutingMode` (Android / Linux Direct Mode)**:
+  - `SelectOutput`: Resolves `TunnelDataPlanePolicyResolverCallback` (and `VpnSplitRule`) into `Bypass`, `Discard`, or `RouteVia{session}` with no NAT (`std::monostate{}`).
+  - `SelectInput`: Returns `RouteVia{session}` (no NAT) for valid sessions (or `std::nullopt` if expired) so unsolicited inbound flows bind to the originating session and outbound replies route back through it.
+  - `CreateEndpoint(executor, tunFd)`: Creates `EndpointTun` (also used by `MigrateTun`).
+- **`WinDivertRoutingMode` (Windows WinDivert + SNAT Mode, `_WIN32`)**:
+  - Owns `_NatContext` (`Ip4Addresses`, `Ip6Addresses`, `Mtu`), configured via `Configure(addresses, mtu)`.
+  - Implements `WinDivertRouteCallback` (`WinDivertRouteOutbound` for local/loopback/multicast/subnet bypass + conntrack output lookup, and `WinDivertRouteInbound` for destination `InterfaceIndex` resolution via `WindowsLocalAddressMonitor`) and `CreateEndpoint(executor)` (`EndpointWinDivert`).
+  - `SelectOutput`: Resolves policy and attaches `Snat4` / `Snat6` using `_NatContext.Ip4Addresses[0]` / `Ip6Addresses[0]` for `EndpointRoute` (or `Discard` if the address family has no tunnel IP).
+  - `SelectInput`: Returns `std::nullopt` on `_InputTable` misses so unsolicited inbound packets targeting the virtual tunnel IP are dropped without polluting conntrack.
 
 ### Multi-Run Service Lifecycle (`Start` / `Stop`)
 
-- **Construction**: `VpnClientMultiChannel(executor, callbacks, tracker, selector)` initializes the persistent session registry (`_Sessions`) without requiring `tun`, `udpDynMux`, or `filters`.
+- **Construction**: `VpnClientMultiChannel(executor, callbacks, tracker, routingMode)` initializes the persistent session registry (`_Sessions`) without requiring `tun`, `udpDynMux`, or `filters`.
 - **`RunningContext` (`std::optional<RunningContext> _RunningContext`)**: Groups all objects whose lifecycle is bounded by a single `Start()` / `Stop()` run (`Tun`, `UdpDynMux`, `Filters`, `TunSide`, `TunPipeline`, and `ChannelCall`).
 - **`Start(tun, udpDynMux, filters)`**: Emplaces `_RunningContext` with the per-run `Endpoint` (`WinDivert` or `Tun`), `UdpDynMux`, `Filter` list, a fresh `TunSideEndpoint`, and `ChannelCall` (`Omni::Fiber::RemoteCall`), and starts `_ConnectionTracker`, `Tun`, `UdpDynMux`, `TunSide`, and `TunPipeline`. `TunnelDataPlane::Start(...)` then registers itself (`VpnSplitRule::Callback`) with `_VpnSplitRule` so `Resolve(const ConnectionTracker::ConnectionKey& key)` maps UDP connections on `_Client->GetLocalPort()` to `PolicyRule::ByPassRoute{}`.
 - **`DoGracefulStop()`**: `TunnelDataPlane::Stop()` unregisters its callback from `_VpnSplitRule` and calls `_Client->Stop()`, which stops `TunPipeline`, stops all active channels in `_Sessions` via `StopChannel(session)` (transitioning every session back to `State::kNone`), stops `TunSide`, `UdpDynMux`, `Tun`, and `_ConnectionTracker`, closes `ChannelCall`, and resets `_RunningContext`. Crucially, `_Sessions` is **not** cleared on `Stop()`, so registered `VpnClientMultiChannelSession` instances and external `std::weak_ptr<VpnClientMultiChannelSession>` (`VpnEndpoint`) handles remain valid across `Start()` / `Stop()` cycles.
@@ -113,4 +138,10 @@ Sessions are represented by `VpnClientMultiChannelSession`, which manages its st
 - `StopChannel` transitions state `kRunning` -> `kStopping` via `ActionStop` (or `kStarting` -> `kStartInterrupted` -> `kNone`), notifying `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Stopping`).
 - Erases the channel from `UdpDynMux`, triggering `OnChannelClosed` which transitions `kStopping` -> `kNone` via `ActionStopped` and notifies `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Stopped`).
 - `UnregisterChannel` requires state `kNone` and erases the session from `_Sessions` (can be called before `Start()`, while running after `StopChannel`, or after `Stop()`).
+
+### Input & Output Packet Routing (`TunSideEndpoint`)
+- **Output Path (`TunSideEndpoint::Write`)**: Looks up outgoing packets in `ConnectionTracker::LookupAndUpdate<ConnectionDirectionOutput>` using a stack-allocated `RoutingMode::OutputSelector(_RoutingMode)`. On failure or drop, the packet is dropped; on success, it is routed via the returned `Mark` (`RouteVia`, `Bypass`, `Discard`, etc.).
+- **Input Path (`TunSideEndpoint::Read`)**: Loops on `_Pipe` and looks up packets received from a VPN session via `ConnectionTracker::LookupAndUpdate<ConnectionDirectionInput>` using a stack-allocated `RoutingMode::InputSelector(_RoutingMode, session)`:
+  - If `LookupAndUpdate` returns an error (including `kPacketDropped` when `SelectInput` returns `std::nullopt`) or a `Mark::Discard`, the packet is **dropped** and `Read` loops to await the next packet without forwarding it to the TUN/WinDivert endpoint.
+  - Otherwise, the packet (reverse-SNATed if matched against a `ConnectionNatEntry`) is delivered to the TUN/WinDivert endpoint.
 

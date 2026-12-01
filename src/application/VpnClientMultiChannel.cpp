@@ -31,24 +31,6 @@
 
 namespace gh {
 
-class SessionSelector : public ConnectionTracker::Selector {
-public:
-  explicit SessionSelector(std::weak_ptr<VpnClientMultiChannelSession> session) : _Session(std::move(session)) {}
-  ~SessionSelector() override = default;
-
-  SessionSelector(const SessionSelector&) = delete;
-  auto operator=(const SessionSelector&) -> SessionSelector& = delete;
-  SessionSelector(SessionSelector&&) = delete;
-  auto operator=(SessionSelector&&) -> SessionSelector& = delete;
-
-  auto Select(const ConnectionTracker::ConnectionKey& /*unused*/) -> ConnectionTracker::Selector::Action override {
-    return Action{std::make_unique<VpnClientMultiChannel::Mark>(VpnClientMultiChannel::Mark::RouteVia{_Session})};
-  }
-
-private:
-  std::weak_ptr<VpnClientMultiChannelSession> _Session;
-};
-
 auto VpnClientMultiChannel::Mark::GetDescription() const -> std::string {
   return std::visit(Overload{[](const ToBeSelected&) -> std::string { return "ToBeSelected"; },
                              [](const Bypass&) -> std::string { return "Bypass"; },
@@ -139,9 +121,8 @@ public:
     std::weak_ptr<VpnClientMultiChannelSession> PacketSession;
   };
 
-  explicit TunSideEndpoint(VpnClientMultiChannel& parent, ConnectionTracker& tracker,
-                           ConnectionTracker::Selector& selector)
-      : _Parent(parent), _ConnectionTracker(tracker), _Selector(selector) {}
+  explicit TunSideEndpoint(VpnClientMultiChannel& parent, ConnectionTracker& tracker, RoutingMode& routingMode)
+      : _Parent(parent), _ConnectionTracker(tracker), _RoutingMode(routingMode) {}
   ~TunSideEndpoint() override = default;
 
   TunSideEndpoint(const TunSideEndpoint&) = delete;
@@ -159,34 +140,51 @@ public:
   }
 
   auto Read(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> override {
-    if (cancel.IsTriggered()) {
-      co_return Error(AppErrorCategory::kOperationAborted);
-    }
-    auto [cancelFired, queueFired] = co_await Omni::Fiber::Select(
-        Omni::Fiber::SelectPair(cancel.GetFiberCancelEvent(), [] -> void {}),
-        Omni::Fiber::SelectPair(_Pipe.GetConsumer(), [&packet, this](auto&& entry) -> ErrorCode {
-          if (entry.has_value()) {
-            packet = std::move(entry.value().PacketData);
-            SessionSelector sessionSelector(entry.value().PacketSession);
-            auto res = _ConnectionTracker.LookupAndUpdate<ConnectionTracker::ConnectionDirectionInput>(packet,
-                                                                                                       sessionSelector);
-            if (!res) {
-              BOOST_LOG_TRIVIAL(warning) << GetName()
-                                         << ": LookupAndUpdate on input path failed: " << res.error().message();
+    while (true) {
+      if (cancel.IsTriggered()) {
+        co_return Error(AppErrorCategory::kOperationAborted);
+      }
+      bool deliver = false;
+      auto [cancelFired, queueFired] = co_await Omni::Fiber::Select(
+          Omni::Fiber::SelectPair(cancel.GetFiberCancelEvent(), [] -> void {}),
+          Omni::Fiber::SelectPair(_Pipe.GetConsumer(), [&packet, &deliver, this](auto&& entry) -> ErrorCode {
+            if (!entry.has_value()) {
+              return Error(AppErrorCategory::kEndOfStream);
             }
+            auto candidate = std::move(entry.value().PacketData);
+            RoutingMode::InputSelector inputSelector(_RoutingMode, std::move(entry.value().PacketSession));
+            auto res = _ConnectionTracker.LookupAndUpdate<ConnectionTracker::ConnectionDirectionInput>(candidate,
+                                                                                                       inputSelector);
+            if (!res) {
+              if (res.error() == Error(AppMinorErrorCategory::kPacketDropped)) {
+                BOOST_LOG_TRIVIAL(debug) << GetName() << ": Dropping unmatched input packet";
+              } else {
+                BOOST_LOG_TRIVIAL(warning) << GetName()
+                                           << ": LookupAndUpdate on input path failed: " << res.error().message();
+              }
+              return ErrorCode{};
+            }
+            auto mark = std::dynamic_pointer_cast<Mark>(res.value());
+            if (mark && std::holds_alternative<Mark::Discard>(mark->GetValue())) {
+              BOOST_LOG_TRIVIAL(debug) << GetName() << ": Dropping discarded input packet";
+              return ErrorCode{};
+            }
+            packet = std::move(candidate);
+            deliver = true;
             return ErrorCode{};
-          } else {
-            return Error(AppErrorCategory::kEndOfStream);
-          }
-        }));
-    if (queueFired.has_value()) {
-      co_return queueFired.value();
+          }));
+      if (queueFired.has_value()) {
+        if (queueFired.value() || deliver) {
+          co_return queueFired.value();
+        }
+        continue;
+      }
+      if (cancelFired) {
+        co_return Error(AppErrorCategory::kOperationAborted);
+      }
+      assert(false && "should not reach here");
+      co_return ErrorCode{};
     }
-    if (cancelFired) {
-      co_return Error(AppErrorCategory::kOperationAborted);
-    }
-    assert(false && "should not reach here");
-    co_return ErrorCode{};
   }
 
   auto Write(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> override {
@@ -197,7 +195,9 @@ public:
     if (packet.HasMark()) {
       co_return co_await RouteByMark(packet, dynamic_cast<Mark&>(packet.GetMark()).GetValue());
     } else {
-      auto route = _ConnectionTracker.LookupAndUpdate<ConnectionTracker::ConnectionDirectionOutput>(packet, _Selector);
+      RoutingMode::OutputSelector outputSelector(_RoutingMode);
+      auto route =
+          _ConnectionTracker.LookupAndUpdate<ConnectionTracker::ConnectionDirectionOutput>(packet, outputSelector);
       if (!route) {
         BOOST_LOG_TRIVIAL(debug) << GetName() << ": LookupAndUpdate failed: " << route.error().message()
                                  << ", dropping packet";
@@ -217,7 +217,7 @@ protected:
 private:
   VpnClientMultiChannel& _Parent;
   ConnectionTracker& _ConnectionTracker;
-  ConnectionTracker::Selector& _Selector;
+  RoutingMode& _RoutingMode;
   Omni::Fiber::Pipe<QueueEntry> _Pipe;
 
   auto RouteByMark(Packet& packet, const Mark::ValueType& value) const -> Omni::Fiber::Coroutine<ErrorCode> {
@@ -275,16 +275,15 @@ VpnClientMultiChannel::RunningContext::RunningContext(VpnClientMultiChannel& par
                                                       std::shared_ptr<gh::UdpDynMux> udpDynMux,
                                                       std::vector<std::shared_ptr<Filter>> filters)
     : Tun(std::move(tun)), UdpDynMux(std::move(udpDynMux)), Filters(std::move(filters)),
-      TunSide(std::make_shared<TunSideEndpoint>(parent, *parent._ConnectionTracker, parent._Selector)) {
+      TunSide(std::make_shared<TunSideEndpoint>(parent, *parent._ConnectionTracker, parent._RoutingMode)) {
   UdpDynMux->SetChannelNotification(parent);
 }
 
 VpnClientMultiChannel::VpnClientMultiChannel(boost::asio::any_io_executor executor,
                                              Interface::DataPlaneCallbacks& callbacks,
-                                             std::shared_ptr<ConnectionTracker> tracker,
-                                             ConnectionTracker::Selector& selector)
+                                             std::shared_ptr<ConnectionTracker> tracker, RoutingMode& routingMode)
     : _Executor(std::move(executor)), _Callbacks(callbacks), _ConnectionTracker(std::move(tracker)),
-      _Selector(selector) {}
+      _RoutingMode(routingMode) {}
 
 VpnClientMultiChannel::~VpnClientMultiChannel() {
   for (const auto& session : _Sessions) {

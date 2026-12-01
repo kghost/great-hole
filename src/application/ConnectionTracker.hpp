@@ -147,7 +147,7 @@ public:
     Selector(Selector&&) = delete;
     auto operator=(Selector&&) -> Selector& = delete;
 
-    virtual auto Select(const ConnectionKey& key) -> Action = 0;
+    virtual auto Select(const ConnectionKey& key) -> std::optional<Action> = 0;
   };
 
   explicit ConnectionTracker(boost::asio::any_io_executor executor);

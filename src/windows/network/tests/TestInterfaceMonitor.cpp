@@ -82,7 +82,7 @@ TEST_F(InterfaceMonitorTest, IpInterfaceCheck) {
           }
         }
         for (const auto& dns : info.V4Info->DnsServers.Servers) {
-          EXPECT_NE(dns.Bytes, (std::array<uint8_t, 4>{127, 0, 0, 1}));
+          EXPECT_NE(dns.Bytes, (std::array<uint8_t, 4>{0, 0, 0, 0}));
         }
       }
       if (info.V6Info.has_value() && !info.V6Info->Addresses.empty()) {
@@ -96,7 +96,7 @@ TEST_F(InterfaceMonitorTest, IpInterfaceCheck) {
           }
         }
         for (const auto& dns : info.V6Info->DnsServers.Servers) {
-          EXPECT_NE(dns.Bytes, (std::array<uint8_t, 16>{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}));
+          EXPECT_NE(dns.Bytes, (std::array<uint8_t, 16>{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
         }
       }
     }

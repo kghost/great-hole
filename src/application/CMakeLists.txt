@@ -13,8 +13,15 @@ foreach(suffix "" "-asan")
   set(app_sources
     VpnClientMultiChannel.cpp
     ConnectionTracker.cpp
+    RoutingModeTun.cpp
     TunnelDataPlane.cpp
   )
+
+  if(WIN32)
+    list(APPEND app_sources
+      RoutingModeWinDivert.cpp
+    )
+  endif()
 
   if(NOT WIN32)
     list(APPEND app_sources

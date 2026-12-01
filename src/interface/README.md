@@ -90,7 +90,7 @@ On `_WIN32`, `PlatformInterface` inherits from `PlatformInterfaceWin32`, adding 
 ### Runtime Introspection
 
 - **`GetFlows() -> std::vector<FlowInfo>`**: Returns currently tracked socket-to-PID flow mappings.
-- **`GetConnections() -> std::vector<TrackedConnectionInfo>`**: Returns active tracked connections and their policy marks.
+- **`GetConnections() -> std::vector<TrackedConnectionInfo>`**: Returns active tracked connections and their policy marks. Each `TrackedConnectionInfo` contains only `FlowConnection Connection` (`Protocol`, `LocalAddress`, `RemoteAddress`, `LocalPort`, `RemotePort` of the original outbound connection) and `std::string Mark`; it does not include NAT/SNAT translation details.
 - **`GetProcessTree() -> std::vector<ProcessInfo>`**: Returns the tracked process tree with parent relationships and attached policies.
 - **`GetInterfaces(bool refresh) -> std::vector<InterfaceInfo>`**: Returns Windows network adapter information (LUID, index, name, IPv4/IPv6 addresses, MTU, metric, and current/original DNS servers). Pass `refresh = true` to force a live OS query.
 

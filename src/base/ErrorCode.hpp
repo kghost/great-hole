@@ -70,6 +70,7 @@ public:
     kInvalidPacketSize = 2,
     kInvalidPacketSession = 3,
     kUnsupportedPacket = 4,
+    kPacketDropped = 5,
   };
 
   static const AppMinorErrorCategory kErrorCategory;
@@ -81,6 +82,7 @@ private:
       "invalid_packet_size",
       "invalid_packet_session",
       "unsupported packet",
+      "packet dropped",
   });
 };
 
