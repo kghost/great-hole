@@ -12,12 +12,16 @@ foreach(suffix "" "-asan")
     AutoHandle.cpp
     Process.cpp
     Strings.cpp
+    WinDivertDriver.cpp
   )
 
   add_library(${target} STATIC ${sources})
   target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(${target} PUBLIC
     great-hole-interface${suffix}
+  )
+  target_link_libraries(${target} PRIVATE
+    advapi32
   )
 
   if(suffix STREQUAL "-asan")

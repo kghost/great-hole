@@ -24,6 +24,7 @@
 #include "TunnelDataPlane.hpp"
 #include "VpnClientMultiChannel.hpp"
 #include "VpnSplitRule.hpp"
+#include "WinDivertDriver.hpp"
 
 namespace gh::Interface {
 
@@ -80,9 +81,6 @@ public:
   void SetPolicySelectorLogLevel(LogLevel level) override;
 
 private:
-  void StartThread();
-  void JoinThread();
-
   struct PlatformContext {
     std::shared_ptr<gh::VpnSplitRule> VpnSplitRule;
     std::shared_ptr<gh::policy::PolicyEngine> PolicyEngine;
@@ -92,6 +90,12 @@ private:
     gh::base::LogConfiguration LogConfig;
     bool Running = true;
   };
+
+  static auto StopEngineContext(PlatformContext& context) -> Omni::Fiber::Coroutine<void>;
+  static void TryUnloadWinDivertDriver();
+
+  void StartThread();
+  void JoinThread();
 
   using BridgeTask = std::function<Omni::Fiber::Coroutine<void>(PlatformContext&)>;
 
@@ -139,8 +143,66 @@ void PlatformImpl::StartThread() {
   });
 }
 
+void PlatformImpl::TryUnloadWinDivertDriver() {
+  auto unloadResult = gh::UnloadWinDivertDriver();
+  if (!unloadResult) {
+    BOOST_LOG_TRIVIAL(warning) << "Failed to unload WinDivert driver: " << unloadResult.error().message();
+    return;
+  }
+  switch (*unloadResult) {
+  case gh::WinDivertUnloadStatus::Unloaded:
+    BOOST_LOG_TRIVIAL(info) << "WinDivert driver unloaded";
+    break;
+  case gh::WinDivertUnloadStatus::SkippedNotOwned:
+    BOOST_LOG_TRIVIAL(info) << "Skipped unloading WinDivert driver: service is owned by another binary path";
+    break;
+  case gh::WinDivertUnloadStatus::SkippedInUse:
+    BOOST_LOG_TRIVIAL(info) << "Skipped unloading WinDivert driver: active handles still open";
+    break;
+  }
+}
+
+auto PlatformImpl::StopEngineContext(PlatformContext& context) -> Omni::Fiber::Coroutine<void> {
+  const bool hadWinDivertUsers = context.DataPlane != nullptr || context.PolicyEngine != nullptr;
+  if (context.DnsForwarder) {
+    auto errDns = co_await context.DnsForwarder->Stop();
+    if (errDns) {
+      BOOST_LOG_TRIVIAL(error) << "Failed to stop dns forwarder: " << errDns.message();
+    }
+    context.DnsForwarder.reset();
+  }
+  if (context.DataPlane) {
+    auto errDp = co_await context.DataPlane->Stop();
+    if (errDp) {
+      BOOST_LOG_TRIVIAL(error) << "Failed to stop data plane: " << errDp.message();
+    }
+    context.DataPlane.reset();
+  }
+  if (context.InterfaceMonitor) {
+    auto err = co_await context.InterfaceMonitor->Stop();
+    if (err) {
+      BOOST_LOG_TRIVIAL(error) << "Failed to stop interface monitor: " << err.message();
+    }
+    context.InterfaceMonitor.reset();
+  }
+  if (context.PolicyEngine) {
+    auto err = co_await context.PolicyEngine->Stop();
+    if (err) {
+      BOOST_LOG_TRIVIAL(error) << "Failed to stop policy engine: " << err.message();
+    }
+    context.PolicyEngine.reset();
+  }
+  context.VpnSplitRule.reset();
+
+  if (hadWinDivertUsers) {
+    TryUnloadWinDivertDriver();
+  }
+  co_return;
+}
+
 void PlatformImpl::JoinThread() {
   _TaskQueue.Push([](auto& context) -> Omni::Fiber::Coroutine<void> {
+    co_await StopEngineContext(context);
     context.Running = false;
     co_return;
   });
@@ -172,6 +234,7 @@ auto PlatformImpl::StartEngine() -> std::error_code {
       context.PolicyEngine.reset();
       context.InterfaceMonitor.reset();
       context.VpnSplitRule.reset();
+      TryUnloadWinDivertDriver();
       promise.set_value(err);
       co_return;
     }
@@ -188,31 +251,7 @@ auto PlatformImpl::StopEngine() -> std::error_code {
   std::promise<ErrorCode> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise](auto& context) -> Omni::Fiber::Coroutine<void> {
-    if (context.DnsForwarder) {
-      auto errDns = co_await context.DnsForwarder->Stop();
-      if (errDns) {
-        BOOST_LOG_TRIVIAL(error) << "Failed to stop dns forwarder: " << errDns.message();
-      }
-      context.DnsForwarder.reset();
-    }
-    if (context.DataPlane) {
-      auto errDp = co_await context.DataPlane->Stop();
-      if (errDp) {
-        BOOST_LOG_TRIVIAL(error) << "Failed to stop data plane: " << errDp.message();
-      }
-      context.DataPlane.reset();
-    }
-    auto err = co_await context.InterfaceMonitor->Stop();
-    if (err) {
-      BOOST_LOG_TRIVIAL(error) << "Failed to stop interface monitor: " << err.message();
-    }
-    context.InterfaceMonitor.reset();
-    err = co_await context.PolicyEngine->Stop();
-    if (err) {
-      BOOST_LOG_TRIVIAL(error) << "Failed to stop policy engine: " << err.message();
-    }
-    context.PolicyEngine.reset();
-    context.VpnSplitRule.reset();
+    co_await StopEngineContext(context);
     promise.set_value(ErrorCode{});
     co_return;
   });

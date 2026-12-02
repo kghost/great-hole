@@ -14,6 +14,7 @@
 #include "GetCurrentOmniFiber.hpp"
 #include "Manager.hpp"
 #include "Strings.hpp"
+#include "WinDivertDriver.hpp"
 #include "WinDivertFlowSniffer.hpp"
 
 namespace po = boost::program_options;
@@ -115,6 +116,15 @@ auto main(int argc, char** argv) -> int {
 
       co_await stopApplication.GetFiberCancelEvent();
       co_await sniffer->Stop();
+      auto unloadResult = UnloadWinDivertDriver();
+      if (!unloadResult) {
+        std::cerr << "Warning: Failed to unload WinDivert driver (" << unloadResult.error().message() << ")."
+                  << std::endl;
+      } else if (*unloadResult == WinDivertUnloadStatus::SkippedNotOwned) {
+        std::cout << "Note: WinDivert service belongs to another installation; leaving it loaded." << std::endl;
+      } else if (*unloadResult == WinDivertUnloadStatus::SkippedInUse) {
+        std::cout << "Note: WinDivert is still in use by another process; leaving it loaded." << std::endl;
+      }
     });
 
     auto fiberSignal = current.Spawn("signals", [&]() -> Omni::Fiber::Coroutine<void> {

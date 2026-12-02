@@ -2,6 +2,7 @@ include(GoogleTest)
 
 add_executable(windows_utils_test
   TestAutoHandle.cpp
+  TestWinDivertDriver.cpp
 )
 target_link_libraries(windows_utils_test PRIVATE
   great-hole-windows-utils-asan

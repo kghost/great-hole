@@ -7,6 +7,7 @@ The Windows Utilities module provides shared helper classes and utility function
 - **`AutoHandle` (`UniqueHandle`)**: RAII wrapper class for Windows `HANDLE` objects (`CloseHandle` cleanup).
 - **Process Utilities (`Process.hpp`)**: Safe wrappers for querying process details, sequence numbers, parent process IDs, and process image paths.
 - **String Utilities (`Strings.hpp`)**: Conversion utilities between UTF-8 `std::string` and UTF-16 `std::wstring`.
+- **WinDivert Driver Utilities (`WinDivertDriver.hpp`)**: Helpers (`StopAndDeleteService`, `UnloadWinDivertDriver`) to stop and delete the `WinDivert` kernel driver service via the Service Control Manager so `WinDivert64.sys` / `WinDivert32.sys` is unloaded on exit.
 
 ## Usage Example
 
