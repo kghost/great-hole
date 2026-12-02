@@ -23,6 +23,7 @@ template <FixedString TypeTag, typename Type> class LuaSafeUserData {
 public:
   static constexpr auto GetTypeTag() -> const char* { return TypeTag.value; }
   static auto Get(lua_State* L, int index) -> Type* { return (Type*)luaL_checkudata(L, index, TypeTag.value); }
+  static auto TryGet(lua_State* L, int index) -> Type* { return (Type*)luaL_testudata(L, index, TypeTag.value); }
   template <typename... Args> static auto New(lua_State* L, Args&&... args) -> Type* {
     return new (lua_newuserdata(L, sizeof(Type))) Type(std::forward<Args>(args)...);
   }
@@ -38,6 +39,7 @@ public:
 
 class Pipeline;
 class Endpoint;
+class Tun;
 class Filter;
 class Udp;
 class UdpMux;
@@ -46,6 +48,7 @@ class VpnServer;
 
 using LuaPipeline = LuaSafeUserData<"Hole.pipeline", std::shared_ptr<Pipeline>>;
 using LuaEndpoint = LuaSafeUserData<"Hole.endpoint", std::shared_ptr<Endpoint>>;
+using LuaTun = LuaSafeUserData<"Hole.tun", std::shared_ptr<Tun>>;
 using LuaFilter = LuaSafeUserData<"Hole.filter", std::shared_ptr<Filter>>;
 using LuaUdp = LuaSafeUserData<"Hole.udp", std::shared_ptr<Udp>>;
 using LuaUdpMux = LuaSafeUserData<"Hole.udp-mux-server", std::shared_ptr<UdpMux>>;
@@ -80,6 +83,8 @@ inline auto GetAddress(const char* str) -> boost::asio::ip::address_v6 {
     return address.to_v6();
   }
 }
+
+auto CheckLuaEndpoint(lua_State* L, int index) -> std::shared_ptr<Endpoint>;
 
 void RegisterFilter(lua_State* L, LuaInterface& interface);
 void RegisterPipeline(lua_State* L, LuaInterface& interface);

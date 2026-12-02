@@ -45,12 +45,12 @@ static auto PipelineNew(lua_State* L) -> int {
     throw std::runtime_error("pipeline: not enough arguments");
   }
 
-  std::shared_ptr<Endpoint> ep1 = *LuaEndpoint::Get(L, 1);
+  std::shared_ptr<Endpoint> ep1 = CheckLuaEndpoint(L, 1);
   std::vector<std::shared_ptr<Filter>> filters(c - 2);
   for (auto i = 2; i < c; ++i) {
     filters[i - 2] = *LuaFilter::Get(L, i);
   }
-  std::shared_ptr<Endpoint> ep2 = *LuaEndpoint::Get(L, c);
+  std::shared_ptr<Endpoint> ep2 = CheckLuaEndpoint(L, c);
 
   LuaPipeline::MakeShared(L, ep1, filters, ep2);
   luaL_getmetatable(L, LuaPipeline::GetTypeTag());
