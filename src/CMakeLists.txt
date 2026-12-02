@@ -3,11 +3,16 @@ add_subdirectory(base)
 add_subdirectory(resolvers)
 add_subdirectory(core)
 add_subdirectory(application)
-add_subdirectory(dns)
+
+if(NOT ANDROID)
+  add_subdirectory(dns)
+endif()
 
 if(ANDROID)
   add_subdirectory(android)
-elseif(NOT ANDROID AND NOT WIN32)
+endif()
+
+if(NOT ANDROID AND NOT WIN32)
   add_subdirectory(lua)
 endif()
 

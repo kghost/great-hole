@@ -219,7 +219,7 @@ JniSession::JniSession(JNIEnv* env, jobject callbacks, jobject connectivityManag
 
     manager.SpawnRoot("root", [this]() -> Omni::Fiber::Coroutine<void> {
       auto policyResolver = std::make_unique<PolicyResolverCallback>(*this);
-      TunnelDataPlane dataplane(_IoContext.get_executor(), *policyResolver, *this);
+      TunnelDataPlane dataplane(_IoContext.get_executor(), *policyResolver, *this, std::weak_ptr<VpnSplitRule>{});
       bool stop = false;
       while (!stop) {
         co_await _TaskQueue;
