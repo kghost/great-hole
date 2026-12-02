@@ -11,7 +11,6 @@
 
 #include "Cancel.hpp"
 #include "Coroutine.hpp"
-#include "DnsPacket.hpp"
 #include "ErrorCode.hpp"
 #include "Event.hpp"
 #include "InterfaceCommonTypes.hpp"
@@ -39,7 +38,8 @@ public:
     return _UpstreamServers;
   }
 
-  auto Resolve(DnsPacket request, Cancel& cancel) -> Omni::Fiber::Coroutine<std::expected<DnsPacket, ErrorCode>>;
+  auto Resolve(std::vector<uint8_t> requestWire, Cancel& cancel)
+      -> Omni::Fiber::Coroutine<std::expected<std::vector<uint8_t>, ErrorCode>>;
 
 protected:
   auto DoStart() -> Omni::Fiber::Coroutine<ErrorCode> override;
@@ -49,7 +49,7 @@ protected:
 private:
   struct PendingQuery {
     uint16_t OriginalTxId{0};
-    std::shared_ptr<Omni::Fiber::Event<std::expected<DnsPacket, ErrorCode>>> Event;
+    std::shared_ptr<Omni::Fiber::Event<std::expected<std::vector<uint8_t>, ErrorCode>>> Event;
   };
 
   const std::string _Name;

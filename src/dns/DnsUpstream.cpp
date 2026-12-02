@@ -77,6 +77,7 @@ auto DnsUpstream::GenerateTxId() -> uint16_t {
 
 auto DnsUpstream::ReceiveLoop() -> Omni::Fiber::Coroutine<void> {
   constexpr size_t kRxBufferSize = 2048;
+  constexpr size_t kDnsHeaderSize = 12;
   std::vector<uint8_t> rxBuffer(kRxBufferSize);
   boost::asio::ip::udp::endpoint senderEp;
 
@@ -92,15 +93,14 @@ auto DnsUpstream::ReceiveLoop() -> Omni::Fiber::Coroutine<void> {
       continue;
     }
 
-    auto parseResult = DnsPacket::Parse(std::span<const uint8_t>(rxBuffer.data(), bytesRecv));
-    if (!parseResult) {
-      BOOST_LOG_TRIVIAL(error) << GetName() << " rx parse failed";
+    if (bytesRecv < kDnsHeaderSize) {
+      BOOST_LOG_TRIVIAL(error) << GetName() << " rx packet too short: " << bytesRecv << " bytes";
       continue;
     }
 
-    uint16_t txId = parseResult->Header.Id;
+    uint16_t txId = static_cast<uint16_t>((static_cast<uint16_t>(rxBuffer[0]) << 8) | rxBuffer[1]);
     BOOST_LOG_TRIVIAL(debug) << GetName() << " rx packet txId=" << txId;
-    std::shared_ptr<Omni::Fiber::Event<std::expected<DnsPacket, ErrorCode>>> eventToNotify;
+    std::shared_ptr<Omni::Fiber::Event<std::expected<std::vector<uint8_t>, ErrorCode>>> eventToNotify;
     uint16_t origTxId = 0;
 
     if (auto matchIt = _PendingQueries.find(txId); matchIt != _PendingQueries.end()) {
@@ -112,36 +112,43 @@ auto DnsUpstream::ReceiveLoop() -> Omni::Fiber::Coroutine<void> {
     }
 
     if (eventToNotify) {
-      parseResult->Header.Id = origTxId;
-      eventToNotify->Fire(std::move(*parseResult));
+      std::vector<uint8_t> responseWire(rxBuffer.begin(), rxBuffer.begin() + static_cast<ptrdiff_t>(bytesRecv));
+      responseWire[0] = static_cast<uint8_t>((origTxId >> 8) & 0xFF);
+      responseWire[1] = static_cast<uint8_t>(origTxId & 0xFF);
+      eventToNotify->Fire(std::move(responseWire));
     }
   }
 }
 
-auto DnsUpstream::Resolve(DnsPacket request, Cancel& cancel)
-    -> Omni::Fiber::Coroutine<std::expected<DnsPacket, ErrorCode>> {
+auto DnsUpstream::Resolve(std::vector<uint8_t> requestWire, Cancel& cancel)
+    -> Omni::Fiber::Coroutine<std::expected<std::vector<uint8_t>, ErrorCode>> {
+  constexpr size_t kDnsHeaderSize = 12;
   if (_UpstreamServers.empty() || GetState() != State::kRunning) {
     BOOST_LOG_TRIVIAL(error) << GetName() << "::Resolve rejected: upstreams empty or not running state="
                              << static_cast<int>(GetState());
     co_return std::unexpected(SysError(ENETUNREACH));
   }
+  if (requestWire.size() < kDnsHeaderSize) {
+    co_return std::unexpected(SysError(EINVAL));
+  }
   std::vector<boost::asio::ip::udp::endpoint> targets = _UpstreamServers;
 
-  uint16_t origTxId = request.Header.Id;
+  uint16_t origTxId = static_cast<uint16_t>((static_cast<uint16_t>(requestWire[0]) << 8) | requestWire[1]);
   uint16_t clientTxId = GenerateTxId();
-  auto event = std::make_shared<Omni::Fiber::Event<std::expected<DnsPacket, ErrorCode>>>();
+  auto event = std::make_shared<Omni::Fiber::Event<std::expected<std::vector<uint8_t>, ErrorCode>>>();
 
   _PendingQueries[clientTxId] = PendingQuery{.OriginalTxId = origTxId, .Event = event};
 
-  request.Header.Id = clientTxId;
-  auto wireBuf = request.Serialize();
+  requestWire[0] = static_cast<uint8_t>((clientTxId >> 8) & 0xFF);
+  requestWire[1] = static_cast<uint8_t>(clientTxId & 0xFF);
 
   BOOST_LOG_TRIVIAL(debug) << GetName() << " sending query txId=" << clientTxId << " to " << targets.size()
                            << " upstreams";
 
   bool sent = false;
   for (const auto& target : targets) {
-    auto [err, bytesSent] = co_await _Socket.async_send_to(boost::asio::buffer(wireBuf), target, cancel.AsioSlot()());
+    auto [err, bytesSent] =
+        co_await _Socket.async_send_to(boost::asio::buffer(requestWire), target, cancel.AsioSlot()());
     if (!err) {
       sent = true;
       BOOST_LOG_TRIVIAL(debug) << GetName() << " sent " << bytesSent << " bytes to " << target;

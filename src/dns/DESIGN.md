@@ -54,13 +54,13 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
                 │    HandleRequest(...)           │                                 │
                 │                                 │ 2. Spawn DnsRequest-<id>        │
                 │                                 │    Route(QNAME) -> Upstream     │
-                │                                 │ 3. Resolve(pkt, cancel)         │
+                │                                 │ 3. Resolve(wire, cancel)        │
                 │                                 ├────────────────────────────────►│
                 │                                 │                                 │ 4. async_send_to
                 │                                 │                                 │    Await Event
                 │                                 │                                 │ 5. async_rx
                 │                                 │                                 │    Fire Event
-                │                                 │ 6. Return response packet       │
+                │                                 │ 6. Return raw response wire     │
                 │                                 │◄────────────────────────────────┘
                 │ 7. SendResponse(...)            │
                 │◄────────────────────────────────┘
@@ -86,17 +86,18 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
    - The primary QNAME is extracted via `parseResult->GetPrimaryQName()`.
    - `DnsRouter::Route(qname)` performs normalized domain suffix matching against the routing table (`_Routes`), falling back to `_DefaultRoute` if no specific suffix matches.
 
-4. **Upstream Forwarding & Transaction Multiplexing**:
-   - If an upstream is found, the child fiber executes `co_await routeTarget->Resolve(std::move(*parseResult), *cancelToken)`.
-   - `DnsUpstream::Resolve()` generates a unique client transaction ID via `GenerateTxId()`, creates an `Omni::Fiber::Event`, stores it in `_PendingQueries`, rewrites the packet header ID, serializes the packet, and transmits it via `_Socket.async_send_to()` to target upstream servers sequentially until one succeeds.
+4. **Upstream Forwarding & Transaction Multiplexing (Raw Wire Passthrough)**:
+   - If an upstream is found, the child fiber executes `co_await routeTarget->Resolve(std::move(data), *cancelToken)`, passing the **original raw wire datagram** untouched rather than re-serializing the parsed `DnsPacket`.
+   - `DnsUpstream::Resolve()` reads the client's original 2-byte transaction ID from `requestWire[0..1]`, generates a unique upstream transaction ID via `GenerateTxId()`, creates an `Omni::Fiber::Event`, stores it in `_PendingQueries`, patches `requestWire[0..1]` in-place, and transmits it via `_Socket.async_send_to()` to target upstream servers sequentially until one succeeds.
    - The coroutine suspends awaiting the upstream `Event`.
 
 5. **Upstream Ingestion & Demultiplexing**:
    - When the remote DNS server replies, `DnsUpstream::ReceiveLoop()` receives the datagram via `_Socket.async_receive_from()`.
-   - It parses the response using `DnsPacket::Parse()`, reads the transaction ID, locates the matching `PendingQuery` entry in `_PendingQueries`, rewrites the transaction ID back to the client's original ID, and fires the `Event`.
-   - Suspended query fibers wake up with the resolution result.
+   - It validates the minimum 12-byte DNS header length, reads the 2-byte transaction ID directly from `rxBuffer[0..1]`, locates the matching `PendingQuery` entry in `_PendingQueries`, copies the received bytes into `responseWire`, patches `responseWire[0..1]` back to the client's original transaction ID, and fires the `Event`.
+   - Suspended query fibers wake up with the raw upstream response bytes (preserving all DNS name compression pointers, EDNS0/OPT records, and unknown RR types).
 
 6. **Error Synthesis & Response Delivery**:
+   - On upstream success, `DnsRouter` forwards the raw upstream response bytes as-is and performs a read-only `DnsPacket::Parse()` solely to extract `A`/`AAAA` answers for callbacks (if parsing fails on an exotic packet, the raw response is still forwarded untouched).
    - If upstream resolution fails, `DnsRouter` generates a synthetic `DnsRCode::ServFail` error response using `DnsPacket::MakeErrorResponse(queryId, ServFail)`.
    - If no route matches the domain, `DnsRouter` generates a synthetic `DnsRCode::Refused` error response.
    - The child fiber invokes `co_await listener.SendResponse(sender, std::move(txBuffer))` which transmits the response to the client via `_Socket.async_send_to()`.
@@ -111,9 +112,9 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
 
 ## 3. Subsystem Detailed Specifications
 
-### 3.1 DNS Wire Parser & Serializer (`DnsPacket`)
+### 3.1 DNS Wire Parser (`DnsPacket`)
 
-`DnsPacket` provides lightweight, zero-copy parsing (over `std::span<const uint8_t>`) and serialization for standard DNS wire messages conforming to RFC 1035.
+`DnsPacket` provides lightweight read-only parsing (over `std::span<const uint8_t>`) for standard DNS wire messages conforming to RFC 1035, plus a minimalist 12-byte error response builder (`MakeErrorResponse`). Forwarded queries and responses are never re-serialized; they pass through as raw wire buffers with only the 2-byte Transaction ID patched in-place.
 
 #### Header Structure & Flags (`DnsHeader`)
 - **Fixed Size**: Exactly 12 bytes (`kDnsHeaderSize = 12`).
@@ -152,12 +153,8 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
   - Enforces `kMaxPointerDepth = 16` recursion/jump limit. Exceeding this limit returns `SysError(ELOOP)` to prevent infinite recursion on malformed cyclic packets.
   - Validates buffer bounds on every pointer offset and label length, returning `SysError(EINVAL)` on truncations.
   - Tracks `nextOffset` before the initial pointer jump so parsing resumes at the correct byte offset after reading a compressed domain name.
-- **Domain Serialization (`EncodeDomainName`)**:
-  - Converts dot-delimited strings into length-prefixed DNS labels ending with a null byte (`0`).
-  - Empty domains or `"."` encode directly to a single `0` byte.
-  - Validates RFC label limits (`len <= 63`).
 - **Error Response Generator (`MakeErrorResponse`)**:
-  - `DnsPacket::MakeErrorResponse(uint16_t queryId, DnsRCode rcode)` creates a minimalist response packet with the specified transaction ID, QR flag set to 1, and the target RCODE.
+  - `DnsPacket::MakeErrorResponse(uint16_t queryId, DnsRCode rcode) -> std::vector<uint8_t>` directly builds a 12-byte wire-format DNS error response header with the specified transaction ID, QR flag set to 1, target RCODE, and zero section counts.
 
 ---
 
@@ -206,11 +203,11 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
   - Spawns a child fiber named `"DnsRequest-" + std::to_string(reqId)`.
   - Registers the child fiber in `_RequestFibers` alongside a dedicated `Cancel` token.
   - The child fiber executes:
-    1. `DnsPacket::Parse()`: Drops packet if malformed.
+    1. `DnsPacket::Parse()`: Read-only parse to extract QNAME, Questions, and Header ID; drops packet if malformed.
     2. Extracts QNAME via `parseResult->GetPrimaryQName()`.
     3. Queries `Route(qname)`:
-       - On match: calls `routeTarget->Resolve(*parseResult, *cancelToken)`.
-         - On success: serializes answer packet.
+       - On match: calls `routeTarget->Resolve(std::move(data), *cancelToken)` with the original raw wire datagram.
+         - On success: keeps the returned raw upstream wire bytes as `txBuffer` (only bytes `0..1` patched with the client's TxID), and runs a read-only `DnsPacket::Parse()` for `A`/`AAAA` callback extraction.
          - On failure: logs error and generates `ServFail` response.
        - On no match: logs error and generates `Refused` response.
     4. If not canceled, calls `co_await listener.SendResponse(sender, std::move(txBuffer))`.
@@ -246,24 +243,24 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
     ```cpp
     struct PendingQuery {
       uint16_t OriginalTxId{0};
-      std::shared_ptr<Omni::Fiber::Event<std::expected<DnsPacket, ErrorCode>>> Event;
+      std::shared_ptr<Omni::Fiber::Event<std::expected<std::vector<uint8_t>, ErrorCode>>> Event;
     };
     ```
   - `_NextTxId`: Monotonically increasing 16-bit counter (initialized to 1, skips 0 on overflow).
   - `GenerateTxId()`: Allocates collision-free transaction IDs for outbound upstream datagrams.
 - **Outbound Resolution (`Resolve`)**:
-  - Verifies service state is `kRunning` and `_UpstreamServers` is non-empty (returns `SysError(ENETUNREACH)` otherwise).
-  - Stores `OriginalTxId` and an `Event` in `_PendingQueries[clientTxId]`.
-  - Replaces `request.Header.Id` with `clientTxId` and serializes the packet.
+  - Verifies service state is `kRunning`, `_UpstreamServers` is non-empty (`SysError(ENETUNREACH)` otherwise), and `requestWire.size() >= 12` (`SysError(EINVAL)` otherwise).
+  - Reads `OriginalTxId` from `requestWire[0..1]` and stores it with an `Event` in `_PendingQueries[clientTxId]`.
+  - Patches `requestWire[0..1]` in-place with `clientTxId` without re-encoding the rest of the DNS message.
   - Iterates through `_UpstreamServers`, calling `_Socket.async_send_to(..., cancel.AsioSlot()())`. Breaks on first successful send.
   - If all target servers fail, removes the pending entry and returns `SysError(EHOSTUNREACH)`.
   - Suspends on `co_await *event`.
   - Cleans up `_PendingQueries[clientTxId]` and returns the result.
 - **Inbound Response Demultiplexing (`ReceiveLoop`)**:
   - Receives datagrams in a 2048-byte buffer via `_Socket.async_receive_from(..., _Stop.AsioSlot()())`.
-  - Parses packet with `DnsPacket::Parse()`.
-  - Looks up `parseResult->Header.Id` in `_PendingQueries`.
-  - If matched, restores `parseResult->Header.Id = origTxId`, erases the entry from `_PendingQueries`, and fires `eventToNotify->Fire(std::move(*parseResult))`.
+  - Validates `bytesRecv >= 12` and reads the 2-byte transaction ID directly from `rxBuffer[0..1]` without parsing or re-serializing the packet.
+  - Looks up `txId` in `_PendingQueries`.
+  - If matched, copies the received bytes, restores `origTxId` in `responseWire[0..1]`, erases the entry from `_PendingQueries`, and fires `eventToNotify->Fire(std::move(responseWire))`.
 - **Graceful Shutdown (`DoGracefulStop`)**:
   - Closes `_Socket`.
   - Iterates through `_PendingQueries` and fires each pending `Event` with `SysError(ECANCELED)`.
@@ -328,7 +325,7 @@ DnsForwarder Fiber (ServiceBase)
    - Inbound DNS query processing is dispatched through `DnsRouter`'s `_Rpc` and executed concurrently across isolated child coroutine fibers.
 
 2. **Transaction Demultiplexing via Fiber Events**:
-   - `Omni::Fiber::Event<std::expected<DnsPacket, ErrorCode>>` acts as a one-shot async channel between the upstream `ReceiveLoop` and waiting `Resolve` coroutines.
+   - `Omni::Fiber::Event<std::expected<std::vector<uint8_t>, ErrorCode>>` acts as a one-shot async channel between the upstream `ReceiveLoop` and waiting `Resolve` coroutines.
    - Avoids thread contention and ensures zero-overhead fiber resumption.
 
 3. **Cascading Cancellation & Graceful Teardown**:

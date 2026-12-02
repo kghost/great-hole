@@ -18,13 +18,6 @@ void WriteUint16(std::vector<uint8_t>& buf, uint16_t value) {
   buf.push_back(static_cast<uint8_t>(value & 0xFF));
 }
 
-void WriteUint32(std::vector<uint8_t>& buf, uint32_t value) {
-  buf.push_back(static_cast<uint8_t>((value >> 24) & 0xFF));
-  buf.push_back(static_cast<uint8_t>((value >> 16) & 0xFF));
-  buf.push_back(static_cast<uint8_t>((value >> 8) & 0xFF));
-  buf.push_back(static_cast<uint8_t>(value & 0xFF));
-}
-
 auto ParseDomainName(std::span<const uint8_t> buffer, size_t& offset) -> std::expected<std::string, ErrorCode> {
   std::string name;
   size_t current = offset;
@@ -78,29 +71,6 @@ auto ParseDomainName(std::span<const uint8_t> buffer, size_t& offset) -> std::ex
 
   offset = jumped ? nextOffset : current;
   return name;
-}
-
-void EncodeDomainName(std::vector<uint8_t>& buf, const std::string& domain) {
-  if (domain.empty() || domain == ".") {
-    buf.push_back(0);
-    return;
-  }
-
-  size_t start = 0;
-  while (start < domain.size()) {
-    size_t dot = domain.find('.', start);
-    if (dot == std::string::npos) {
-      dot = domain.size();
-    }
-    size_t len = dot - start;
-    if (len > 0 && len <= 63) {
-      buf.push_back(static_cast<uint8_t>(len));
-      buf.insert(buf.end(), domain.begin() + static_cast<ptrdiff_t>(start),
-                 domain.begin() + static_cast<ptrdiff_t>(dot));
-    }
-    start = dot + 1;
-  }
-  buf.push_back(0);
 }
 
 } // namespace
@@ -178,47 +148,21 @@ auto DnsPacket::Parse(std::span<const uint8_t> buffer) -> std::expected<DnsPacke
   return packet;
 }
 
-auto DnsPacket::Serialize() const -> std::vector<uint8_t> {
+auto DnsPacket::MakeErrorResponse(uint16_t queryId, DnsRCode rcode) -> std::vector<uint8_t> {
+  DnsHeader header;
+  header.Id = queryId;
+  header.SetResponse(true);
+  header.SetRCode(rcode);
+
   std::vector<uint8_t> buf;
-  buf.reserve(512);
-
-  WriteUint16(buf, Header.Id);
-  WriteUint16(buf, Header.Flags);
-  WriteUint16(buf, static_cast<uint16_t>(Questions.size()));
-  WriteUint16(buf, static_cast<uint16_t>(Answers.size()));
-  WriteUint16(buf, static_cast<uint16_t>(Authorities.size()));
-  WriteUint16(buf, static_cast<uint16_t>(Additionals.size()));
-
-  for (const auto& q : Questions) {
-    EncodeDomainName(buf, q.QName);
-    WriteUint16(buf, q.QType);
-    WriteUint16(buf, q.QClass);
-  }
-
-  auto writeRRs = [&](const std::vector<DnsResourceRecord>& section) {
-    for (const auto& rr : section) {
-      EncodeDomainName(buf, rr.Name);
-      WriteUint16(buf, rr.Type);
-      WriteUint16(buf, rr.RClass);
-      WriteUint32(buf, rr.Ttl);
-      WriteUint16(buf, static_cast<uint16_t>(rr.RData.size()));
-      buf.insert(buf.end(), rr.RData.begin(), rr.RData.end());
-    }
-  };
-
-  writeRRs(Answers);
-  writeRRs(Authorities);
-  writeRRs(Additionals);
-
+  buf.reserve(kDnsHeaderSize);
+  WriteUint16(buf, header.Id);
+  WriteUint16(buf, header.Flags);
+  WriteUint16(buf, 0);
+  WriteUint16(buf, 0);
+  WriteUint16(buf, 0);
+  WriteUint16(buf, 0);
   return buf;
-}
-
-auto DnsPacket::MakeErrorResponse(uint16_t queryId, DnsRCode rcode) -> DnsPacket {
-  DnsPacket packet;
-  packet.Header.Id = queryId;
-  packet.Header.SetResponse(true);
-  packet.Header.SetRCode(rcode);
-  return packet;
 }
 
 } // namespace gh::dns

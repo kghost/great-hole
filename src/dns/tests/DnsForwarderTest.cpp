@@ -45,6 +45,76 @@ public:
   std::vector<Record> Invocations;
 };
 
+void WriteTestUint16(std::vector<uint8_t>& buf, uint16_t value) {
+  buf.push_back(static_cast<uint8_t>((value >> 8) & 0xFF));
+  buf.push_back(static_cast<uint8_t>(value & 0xFF));
+}
+
+void WriteTestUint32(std::vector<uint8_t>& buf, uint32_t value) {
+  buf.push_back(static_cast<uint8_t>((value >> 24) & 0xFF));
+  buf.push_back(static_cast<uint8_t>((value >> 16) & 0xFF));
+  buf.push_back(static_cast<uint8_t>((value >> 8) & 0xFF));
+  buf.push_back(static_cast<uint8_t>(value & 0xFF));
+}
+
+void EncodeTestDomainName(std::vector<uint8_t>& buf, const std::string& domain) {
+  if (domain.empty() || domain == ".") {
+    buf.push_back(0);
+    return;
+  }
+
+  size_t start = 0;
+  while (start < domain.size()) {
+    size_t dot = domain.find('.', start);
+    if (dot == std::string::npos) {
+      dot = domain.size();
+    }
+    size_t len = dot - start;
+    if (len > 0 && len <= 63) {
+      buf.push_back(static_cast<uint8_t>(len));
+      buf.insert(buf.end(), domain.begin() + static_cast<ptrdiff_t>(start),
+                 domain.begin() + static_cast<ptrdiff_t>(dot));
+    }
+    start = dot + 1;
+  }
+  buf.push_back(0);
+}
+
+auto SerializeTestPacket(const DnsPacket& packet) -> std::vector<uint8_t> {
+  std::vector<uint8_t> buf;
+  buf.reserve(512);
+
+  WriteTestUint16(buf, packet.Header.Id);
+  WriteTestUint16(buf, packet.Header.Flags);
+  WriteTestUint16(buf, static_cast<uint16_t>(packet.Questions.size()));
+  WriteTestUint16(buf, static_cast<uint16_t>(packet.Answers.size()));
+  WriteTestUint16(buf, static_cast<uint16_t>(packet.Authorities.size()));
+  WriteTestUint16(buf, static_cast<uint16_t>(packet.Additionals.size()));
+
+  for (const auto& q : packet.Questions) {
+    EncodeTestDomainName(buf, q.QName);
+    WriteTestUint16(buf, q.QType);
+    WriteTestUint16(buf, q.QClass);
+  }
+
+  auto writeRRs = [&](const std::vector<DnsResourceRecord>& section) {
+    for (const auto& rr : section) {
+      EncodeTestDomainName(buf, rr.Name);
+      WriteTestUint16(buf, rr.Type);
+      WriteTestUint16(buf, rr.RClass);
+      WriteTestUint32(buf, rr.Ttl);
+      WriteTestUint16(buf, static_cast<uint16_t>(rr.RData.size()));
+      buf.insert(buf.end(), rr.RData.begin(), rr.RData.end());
+    }
+  };
+
+  writeRRs(packet.Answers);
+  writeRRs(packet.Authorities);
+  writeRRs(packet.Additionals);
+
+  return buf;
+}
+
 } // namespace
 
 TEST(DnsPacketTest, SerializeAndParseHeaderAndQuestion) {
@@ -59,7 +129,7 @@ TEST(DnsPacketTest, SerializeAndParseHeaderAndQuestion) {
   q.QClass = 1;
   orig.Questions.push_back(q);
 
-  auto serialized = orig.Serialize();
+  auto serialized = SerializeTestPacket(orig);
   EXPECT_FALSE(serialized.empty());
 
   auto parsedRes = DnsPacket::Parse(serialized);
@@ -86,7 +156,7 @@ TEST(DnsPacketTest, SerializeAndParseAnswerRecord) {
   rr.RData = {8, 8, 8, 8};
   orig.Answers.push_back(rr);
 
-  auto serialized = orig.Serialize();
+  auto serialized = SerializeTestPacket(orig);
   auto parsedRes = DnsPacket::Parse(serialized);
   ASSERT_TRUE(parsedRes.has_value());
 
@@ -224,7 +294,7 @@ TEST(DnsForwarderIntegrationTest, EndToEndForwardingAndRouting) {
                   rr.RData = {192, 168, 1, 100};
                   resp.Answers.push_back(rr);
 
-                  auto wire = resp.Serialize();
+                  auto wire = SerializeTestPacket(resp);
                   co_await mockSocket->async_send_to(boost::asio::buffer(wire), clientEp, Omni::Fiber::AsioUseFiber);
                 }
               }
@@ -263,7 +333,7 @@ TEST(DnsForwarderIntegrationTest, EndToEndForwardingAndRouting) {
     q.QType = static_cast<uint16_t>(DnsType::A);
     queryPacket.Questions.push_back(q);
 
-    auto queryWire = queryPacket.Serialize();
+    auto queryWire = SerializeTestPacket(queryPacket);
     co_await testClientSocket.async_send_to(boost::asio::buffer(queryWire), forwarderListenEp,
                                             Omni::Fiber::AsioUseFiber);
 
@@ -336,7 +406,7 @@ TEST(DnsForwarderTest, ConstructWithMultipleUpstreamsAndDomainRouting) {
                                       .Ttl = 60,
                                       .RData = {1, 1, 1, 1},
                                   });
-                                  auto wire = resp.Serialize();
+                                  auto wire = SerializeTestPacket(resp);
                                   co_await defaultMockSock.async_send_to(boost::asio::buffer(wire), clientEp,
                                                                          Omni::Fiber::AsioUseFiber);
                                 }
@@ -369,7 +439,7 @@ TEST(DnsForwarderTest, ConstructWithMultipleUpstreamsAndDomainRouting) {
                       .Ttl = 60,
                       .RData = {10, 0, 0, 1},
                   });
-                  auto wire = resp.Serialize();
+                  auto wire = SerializeTestPacket(resp);
                   co_await corpMockSock.async_send_to(boost::asio::buffer(wire), clientEp, Omni::Fiber::AsioUseFiber);
                 }
               }
@@ -410,7 +480,7 @@ TEST(DnsForwarderTest, ConstructWithMultipleUpstreamsAndDomainRouting) {
       queryPacket.Header.Id = 0x1111;
       queryPacket.Questions.push_back(
           DnsQuestion{.QName = "api.internal.company.com", .QType = static_cast<uint16_t>(DnsType::A)});
-      auto wire = queryPacket.Serialize();
+      auto wire = SerializeTestPacket(queryPacket);
       co_await clientSocket.async_send_to(boost::asio::buffer(wire), forwarderBindEp, Omni::Fiber::AsioUseFiber);
 
       std::vector<uint8_t> respBuf(2048);
@@ -588,7 +658,7 @@ TEST(DnsForwarderIntegrationTest, HandleMultipleSequentialQueries) {
                   rr.RData = {192, 168, 1, 100};
                   resp.Answers.push_back(rr);
 
-                  auto wire = resp.Serialize();
+                  auto wire = SerializeTestPacket(resp);
                   co_await mockSocket->async_send_to(boost::asio::buffer(wire), clientEp, Omni::Fiber::AsioUseFiber);
                 }
               }
@@ -626,7 +696,7 @@ TEST(DnsForwarderIntegrationTest, HandleMultipleSequentialQueries) {
       q.QType = static_cast<uint16_t>(DnsType::A);
       queryPacket.Questions.push_back(q);
 
-      auto queryWire = queryPacket.Serialize();
+      auto queryWire = SerializeTestPacket(queryPacket);
       co_await testClientSocket.async_send_to(boost::asio::buffer(queryWire), forwarderBindEp,
                                               Omni::Fiber::AsioUseFiber);
 
@@ -717,7 +787,7 @@ TEST(DnsForwarderCallbacksTest, NotifyAAndAaaaQueriesWithResults) {
                   });
                 }
 
-                auto wire = resp.Serialize();
+                auto wire = SerializeTestPacket(resp);
                 co_await mockSocket->async_send_to(boost::asio::buffer(wire), clientEp, Omni::Fiber::AsioUseFiber);
               }
             });
@@ -750,7 +820,7 @@ TEST(DnsForwarderCallbacksTest, NotifyAAndAaaaQueriesWithResults) {
       DnsPacket query;
       query.Header.Id = 0x1001;
       query.Questions.push_back(DnsQuestion{.QName = "ipv4.example.com", .QType = static_cast<uint16_t>(DnsType::A)});
-      auto wire = query.Serialize();
+      auto wire = SerializeTestPacket(query);
       co_await clientSock.async_send_to(boost::asio::buffer(wire), forwarderBindEp, Omni::Fiber::AsioUseFiber);
 
       std::vector<uint8_t> respBuf(2048);
@@ -766,7 +836,7 @@ TEST(DnsForwarderCallbacksTest, NotifyAAndAaaaQueriesWithResults) {
       query.Header.Id = 0x1002;
       query.Questions.push_back(
           DnsQuestion{.QName = "ipv6.example.com", .QType = static_cast<uint16_t>(DnsType::AAAA)});
-      auto wire = query.Serialize();
+      auto wire = SerializeTestPacket(query);
       co_await clientSock.async_send_to(boost::asio::buffer(wire), forwarderBindEp, Omni::Fiber::AsioUseFiber);
 
       std::vector<uint8_t> respBuf(2048);
@@ -846,7 +916,7 @@ TEST(DnsForwarderCallbacksTest, NotifyUnroutedQueryWithEmptyResults) {
     DnsPacket query;
     query.Header.Id = 0x2001;
     query.Questions.push_back(DnsQuestion{.QName = "unknown.domain.org", .QType = static_cast<uint16_t>(DnsType::A)});
-    auto wire = query.Serialize();
+    auto wire = SerializeTestPacket(query);
     co_await clientSock.async_send_to(boost::asio::buffer(wire), forwarderBindEp, Omni::Fiber::AsioUseFiber);
 
     std::vector<uint8_t> respBuf(2048);
@@ -909,7 +979,7 @@ TEST(DnsForwarderCallbacksTest, NonAOrAaaaQueryDoesNotTriggerCallback) {
     DnsPacket query;
     query.Header.Id = 0x3001;
     query.Questions.push_back(DnsQuestion{.QName = "txt.domain.org", .QType = static_cast<uint16_t>(DnsType::TXT)});
-    auto wire = query.Serialize();
+    auto wire = SerializeTestPacket(query);
     co_await clientSock.async_send_to(boost::asio::buffer(wire), forwarderBindEp, Omni::Fiber::AsioUseFiber);
 
     std::vector<uint8_t> respBuf(2048);
@@ -1004,6 +1074,142 @@ TEST(DnsForwarderTest, BindsAndUnbindsVpnSplitRuleCallbacksOnStartAndStop) {
 
     // After Stop(), callback is removed and discardKey falls back to ByPassRoute
     EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(splitRule->Resolve(discardKey)));
+
+    testPassed = true;
+    co_return;
+  });
+
+  ioContext.run();
+  EXPECT_TRUE(testPassed);
+}
+
+TEST(DnsForwarderIntegrationTest, PreservesRawWireBytesAndCompressionPointers) {
+  boost::asio::io_context ioContext;
+  Omni::Fiber::AsioExecutor executor(ioContext.get_executor());
+  Omni::Fiber::Manager manager(executor);
+
+  bool testPassed = false;
+
+  manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
+    boost::asio::ip::udp::socket mockSocket(ioContext.get_executor());
+    mockSocket.open(boost::asio::ip::udp::v4());
+    mockSocket.bind(boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 0));
+    boost::asio::ip::udp::endpoint mockEp = mockSocket.local_endpoint();
+
+    // Compressed DNS response mirroring a CNAME chain where Answer 2's CNAME RDATA
+    // contains a compression pointer (0xc0 0x3d) into Answer 1's CNAME RDATA.
+    // Offset 0x00..0x0b: Header (TxID patched dynamically, flags=0x8180, QD=1, AN=3)
+    // Offset 0x0c..0x1c: 04 zz12 06 yirujs 03 com 00 (offset 0x18 = 03 com 00)
+    // Offset 0x1d..0x20: QTYPE=A, QCLASS=IN
+    // Offset 0x21..0x4e: Answer 1: NAME=c0 0c, CNAME -> 04 zz12 06 yirujs 03 com [0x3d:] 03 cdn 0b chinamobile c0 18
+    // Offset 0x4f..0x6c: Answer 2: NAME=c0 2d, CNAME -> 09 81695619v 02 v6 01 d c0 3d
+    // Offset 0x6d..0x7c: Answer 3: NAME=c0 5b, A -> 39.136.91.117 (0x27 0x88 0x5b 0x75)
+    const std::vector<uint8_t> compressedResponseTemplate = {
+        0x00, 0x00, 0x81, 0x80, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00,
+        0x04, 'z',  'z',  '1',  '2',  0x06, 'y',  'i',  'r',  'u',  'j',  's',  0x03, 'c',  'o',  'm',  0x00,
+        0x00, 0x01, 0x00, 0x01,
+        // Answer 1 (offset 0x21): NAME = c0 0c, TYPE = CNAME (5), CLASS = IN (1), TTL = 142, RDLEN = 34
+        0xc0, 0x0c, 0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x8e, 0x00, 0x22,
+        // RDATA starts at offset 0x2d; "03 cdn..." starts at offset 0x3d
+        0x04, 'z',  'z',  '1',  '2',  0x06, 'y',  'i',  'r',  'u',  'j',  's',  0x03, 'c',  'o',  'm',
+        0x03, 'c',  'd',  'n',  0x0b, 'c',  'h',  'i',  'n',  'a',  'm',  'o',  'b',  'i',  'l',  'e',  0xc0, 0x18,
+        // Answer 2 (offset 0x4f): NAME = c0 2d, TYPE = CNAME (5), CLASS = IN (1), TTL = 14, RDLEN = 17
+        0xc0, 0x2d, 0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0e, 0x00, 0x11,
+        // RDATA starts at offset 0x5b, ends with pointer c0 3d -> cdn.chinamobile.com
+        0x09, '8',  '1',  '6',  '9',  '5',  '6',  '1',  '9',  'v',  0x02, 'v',  '6',  0x01, 'd',  0xc0, 0x3d,
+        // Answer 3 (offset 0x6c): NAME = c0 5b, TYPE = A (1), CLASS = IN (1), TTL = 29, RDLEN = 4
+        0xc0, 0x5b, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x1d, 0x00, 0x04, 0x27, 0x88, 0x5b, 0x75,
+    };
+
+    std::vector<uint8_t> upstreamReceivedQuery;
+    auto mockFiber =
+        (co_await Omni::Fiber::GetCurrentOmniFiber())
+            .Spawn("MockUpstream", [&mockSocket, &compressedResponseTemplate, &upstreamReceivedQuery]()
+                       -> Omni::Fiber::Coroutine<void> {
+              std::vector<uint8_t> buf(2048);
+              boost::asio::ip::udp::endpoint clientEp;
+              auto [ec, n] = co_await mockSocket.async_receive_from(boost::asio::buffer(buf), clientEp,
+                                                                    Omni::Fiber::AsioUseFiber);
+              if (!ec && n >= 2) {
+                upstreamReceivedQuery.assign(buf.begin(), buf.begin() + static_cast<ptrdiff_t>(n));
+                std::vector<uint8_t> resp = compressedResponseTemplate;
+                resp[0] = buf[0];
+                resp[1] = buf[1];
+                co_await mockSocket.async_send_to(boost::asio::buffer(resp), clientEp, Omni::Fiber::AsioUseFiber);
+              }
+            });
+
+    boost::asio::ip::udp::socket tempSock(ioContext.get_executor());
+    tempSock.open(boost::asio::ip::udp::v4());
+    tempSock.bind(boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 0));
+    boost::asio::ip::udp::endpoint forwarderBindEp = tempSock.local_endpoint();
+    tempSock.close();
+
+    Interface::DnsForwarderConfiguration config{
+        .Listeners = {{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
+        .Upstreams = {{"mock", {.ServerEndpoints = {ToDnsEndpoint(mockEp)}}}},
+        .DefaultRoute = "mock",
+    };
+
+    TestDnsForwarderCallbacks callbacks;
+    auto forwarder = std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(config), callbacks,
+                                                    std::weak_ptr<VpnSplitRule>{});
+    auto errStart = co_await forwarder->Start();
+    EXPECT_FALSE(errStart);
+
+    boost::asio::ip::udp::socket clientSock(ioContext.get_executor());
+    clientSock.open(boost::asio::ip::udp::v4());
+    clientSock.bind(boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 0));
+
+    // Send query with an EDNS0 OPT record in the Additional section (ARCOUNT=1)
+    const std::vector<uint8_t> clientQueryWire = {
+        0xf4, 0x4e, 0x01, 0x20, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x04, 'z',  'z',  '1',  '2',  0x06, 'y',  'i',  'r',  'u',  'j',  's',  0x03, 'c',  'o',  'm',  0x00,
+        0x00, 0x01, 0x00, 0x01,
+        // OPT RR (root name 0x00, TYPE=41, UDP payload=4096, ext RCODE/flags=0, RDLEN=0)
+        0x00, 0x00, 0x29, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    co_await clientSock.async_send_to(boost::asio::buffer(clientQueryWire), forwarderBindEp,
+                                      Omni::Fiber::AsioUseFiber);
+
+    std::vector<uint8_t> respBuf(2048);
+    boost::asio::ip::udp::endpoint senderEp;
+    auto [ecRecv, respLen] =
+        co_await clientSock.async_receive_from(boost::asio::buffer(respBuf), senderEp, Omni::Fiber::AsioUseFiber);
+    EXPECT_FALSE(ecRecv);
+    respBuf.resize(respLen);
+
+    // 1. Upstream received the exact query bytes (except TxID bytes 0..1)
+    EXPECT_EQ(upstreamReceivedQuery.size(), clientQueryWire.size());
+    if (upstreamReceivedQuery.size() == clientQueryWire.size()) {
+      EXPECT_TRUE(std::equal(clientQueryWire.begin() + 2, clientQueryWire.end(), upstreamReceivedQuery.begin() + 2));
+    }
+
+    // 2. Client received the exact upstream response bytes with original TxID 0xf44e restored
+    std::vector<uint8_t> expectedResp = compressedResponseTemplate;
+    expectedResp[0] = 0xf4;
+    expectedResp[1] = 0x4e;
+    EXPECT_EQ(respBuf, expectedResp);
+
+    // 3. OnDnsQueryResult callback still extracted the resolved A record IP
+    EXPECT_EQ(callbacks.Invocations.size(), 1u);
+    if (!callbacks.Invocations.empty()) {
+      EXPECT_EQ(callbacks.Invocations[0].Upstream, "mock");
+      EXPECT_EQ(callbacks.Invocations[0].Domain, "zz12.yirujs.com");
+      EXPECT_TRUE(std::holds_alternative<std::vector<Interface::Ip4Address>>(callbacks.Invocations[0].Results));
+      if (std::holds_alternative<std::vector<Interface::Ip4Address>>(callbacks.Invocations[0].Results)) {
+        const auto& ips = std::get<std::vector<Interface::Ip4Address>>(callbacks.Invocations[0].Results);
+        EXPECT_EQ(ips.size(), 1u);
+        if (!ips.empty()) {
+          EXPECT_EQ(ips[0].Bytes, (std::array<uint8_t, 4>{0x27, 0x88, 0x5b, 0x75}));
+        }
+      }
+    }
+
+    mockSocket.close();
+    co_await (co_await Omni::Fiber::GetCurrentOmniFiber()).Join(mockFiber);
+    clientSock.close();
+    co_await forwarder->Stop();
 
     testPassed = true;
     co_return;

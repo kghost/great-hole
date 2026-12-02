@@ -159,19 +159,23 @@ auto DnsRouter::HandleRequest(DnsListener& listener, boost::asio::ip::udp::endpo
           std::expected<DnsPacket, ErrorCode> resolveRes = std::unexpected(SysError(EINVAL));
           if (auto routeTarget = Route(qname); routeTarget.has_value()) {
             upstreamName = routeTarget.value()->GetUpstreamName();
-            resolveRes = co_await routeTarget.value()->Resolve(*parseResult, *cancelToken);
-            if (resolveRes) {
-              txBuffer = resolveRes->Serialize();
-              BOOST_LOG_TRIVIAL(debug) << "DnsRouter got response " << txBuffer.size() << " bytes for " << qname;
+            auto wireRes = co_await routeTarget.value()->Resolve(std::move(data), *cancelToken);
+            if (wireRes) {
+              txBuffer = std::move(*wireRes);
+              resolveRes = DnsPacket::Parse(std::span<const uint8_t>(txBuffer.data(), txBuffer.size()));
+              if (!resolveRes) {
+                BOOST_LOG_TRIVIAL(warning) << "DnsRouter failed to parse upstream response for " << qname
+                                           << "; forwarding raw " << txBuffer.size() << " bytes";
+              } else {
+                BOOST_LOG_TRIVIAL(debug) << "DnsRouter got response " << txBuffer.size() << " bytes for " << qname;
+              }
             } else {
-              BOOST_LOG_TRIVIAL(error) << "DnsRouter resolve error: " << resolveRes.error().message();
-              auto errResp = DnsPacket::MakeErrorResponse(parseResult->Header.Id, DnsRCode::ServFail);
-              txBuffer = errResp.Serialize();
+              BOOST_LOG_TRIVIAL(error) << "DnsRouter resolve error: " << wireRes.error().message();
+              txBuffer = DnsPacket::MakeErrorResponse(parseResult->Header.Id, DnsRCode::ServFail);
             }
           } else {
             BOOST_LOG_TRIVIAL(error) << "DnsRouter no route for " << qname;
-            auto errResp = DnsPacket::MakeErrorResponse(parseResult->Header.Id, DnsRCode::Refused);
-            txBuffer = errResp.Serialize();
+            txBuffer = DnsPacket::MakeErrorResponse(parseResult->Header.Id, DnsRCode::Refused);
           }
 
           for (const auto& question : parseResult->Questions) {

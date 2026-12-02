@@ -80,7 +80,6 @@ public:
   std::vector<DnsResourceRecord> Additionals;
 
   static auto Parse(std::span<const uint8_t> buffer) -> std::expected<DnsPacket, ErrorCode>;
-  [[nodiscard]] auto Serialize() const -> std::vector<uint8_t>;
 
   [[nodiscard]] auto GetPrimaryQName() const -> std::string {
     if (!Questions.empty()) {
@@ -89,7 +88,7 @@ public:
     return "";
   }
 
-  static auto MakeErrorResponse(uint16_t queryId, DnsRCode rcode) -> DnsPacket;
+  static auto MakeErrorResponse(uint16_t queryId, DnsRCode rcode) -> std::vector<uint8_t>;
 };
 
 } // namespace gh::dns
