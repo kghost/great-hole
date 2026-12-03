@@ -12,6 +12,8 @@
 
 #if defined(_WIN32)
 #include "InterfaceWin32.hpp"
+#elif defined(__ANDROID__)
+#include "InterfaceAndroid.hpp"
 #endif
 
 #if defined(_WIN32)
@@ -30,6 +32,8 @@ namespace gh::Interface {
 class PlatformInterface
 #if defined(_WIN32)
     : public PlatformInterfaceWin32
+#elif defined(__ANDROID__)
+    : public PlatformInterfaceAndroid
 #endif
 {
 public:

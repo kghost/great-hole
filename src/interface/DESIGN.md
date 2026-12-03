@@ -31,19 +31,22 @@ flowchart TD
 | :--- | :--- |
 | `InterfaceCommonTypes.hpp` | Platform-neutral vocabulary types, enums, stats, policy rules, DNS forwarder configs, and callback interfaces (`gh::Interface`). |
 | `InterfaceWin32.hpp` | Windows-only data structures and the `PlatformInterfaceWin32` abstract interface. Included conditionally by `Interface.hpp` under `#if defined(_WIN32)`. |
-| `Interface.hpp` | Defines `GREAT_HOLE_INTERFACE_API`, declares `PlatformInterface` (inheriting `PlatformInterfaceWin32` on `_WIN32`), and declares `CreatePlatform()`. |
+| `InterfaceAndroid.hpp` | Android-only `FlowPolicyResolver` callback interface and `PlatformInterfaceAndroid` abstract interface. Included conditionally by `Interface.hpp` under `#if defined(__ANDROID__)`. |
+| `Interface.hpp` | Defines `GREAT_HOLE_INTERFACE_API`, declares `PlatformInterface` (inheriting `PlatformInterfaceWin32` on `_WIN32` and `PlatformInterfaceAndroid` on `__ANDROID__`), and declares `CreatePlatform()`. |
 | `Version.h.in` | CMake template generating `${CMAKE_CURRENT_BINARY_DIR}/Version.h` with `constexpr const char* kVersion`. |
 | `InterfaceVersion.cpp` | The single translation unit compiled into `great-hole-interface`; defines `PlatformInterface::GetVersion()`. |
 | `CMakeLists.txt` | Extracts Git version metadata, configures `Version.h`, and defines `great-hole-interface` and `great-hole-interface-asan` static libraries. |
 
-### Conditional Inheritance (`PlatformInterface` / `PlatformInterfaceWin32`)
+### Conditional Inheritance (`PlatformInterface` / `PlatformInterfaceWin32` / `PlatformInterfaceAndroid`)
 
-Rather than duplicating `PlatformInterface` per OS or scattering `#ifdef _WIN32` blocks inside a single class body, `Interface.hpp` uses conditional public inheritance:
+Rather than duplicating `PlatformInterface` per OS or scattering `#ifdef` blocks inside a single class body, `Interface.hpp` uses conditional public inheritance:
 
 ```cpp
 class PlatformInterface
 #if defined(_WIN32)
     : public PlatformInterfaceWin32
+#elif defined(__ANDROID__)
+    : public PlatformInterfaceAndroid
 #endif
 { ... };
 ```

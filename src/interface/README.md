@@ -27,9 +27,10 @@ On Windows (`_WIN32`), `Interface.hpp` controls symbol visibility for `CreatePla
 
 | Header | Contents |
 | :--- | :--- |
-| `Interface.hpp` | `PlatformInterface` abstract class, `GREAT_HOLE_INTERFACE_API` macro, and `CreatePlatform()` factory declaration. Automatically includes `InterfaceWin32.hpp` on `_WIN32`. |
+| `Interface.hpp` | `PlatformInterface` abstract class, `GREAT_HOLE_INTERFACE_API` macro, and `CreatePlatform()` factory declaration. Automatically includes `InterfaceWin32.hpp` on `_WIN32` and `InterfaceAndroid.hpp` on `__ANDROID__`. |
 | `InterfaceCommonTypes.hpp` | Cross-platform primitives: IP address types, enums (`LogLevel`, `TunnelState`, `PolicyScope`), traffic stats, `VpnEndpoint`, `PolicyRule`, `DataPlaneCallbacks`, DNS forwarder configuration, and `DnsForwarderCallbacks`. |
 | `InterfaceWin32.hpp` | Windows-only `PlatformInterfaceWin32` extension interface and Windows network/process/flow introspection structs. |
+| `InterfaceAndroid.hpp` | Android-only `PlatformInterfaceAndroid` extension interface and `FlowPolicyResolver` callback interface for TUN fd lifecycle and per-flow routing. |
 
 ---
 
@@ -99,6 +100,16 @@ On `_WIN32`, `PlatformInterface` inherits from `PlatformInterfaceWin32`, adding 
 - **`OverrideDnsServers(InterfaceLuid interfaceLuid, const std::vector<IpAddress>& dnsServers) -> std::expected<void, std::string>`**: Overrides DNS servers on the network adapter identified by its 64-bit `InterfaceLuid`, preserving original settings for restoration.
 - **`RestoreDnsServers(InterfaceLuid interfaceLuid) -> std::expected<void, std::string>`**: Restores previously overridden DNS servers on the specified adapter.
 - **`SetProcessTreeTrackerLogLevel(LogLevel level)`** / **`SetFlowTrackerLogLevel(LogLevel level)`** / **`SetPolicySelectorLogLevel(LogLevel level)`**: Sets fine-grained log levels for individual Windows policy engine components.
+
+---
+
+## 4b. Android Platform Extension (`PlatformInterfaceAndroid`)
+
+On `__ANDROID__`, `PlatformInterface` inherits from `PlatformInterfaceAndroid`, adding TUN file-descriptor management and a per-flow policy callback:
+
+- **`SetFlowPolicyResolver(FlowPolicyResolver& resolver)`**: Registers the callback invoked by the data plane to resolve per-flow routing actions (`ResolveFlow(protocol, localAddress, localPort, remoteAddress, remotePort)`). The caller must ensure `resolver` outlives the active engine.
+- **`StartVpnWithFd(int tunFd, int32_t mtu, std::span<uint8_t> encryptionKey) -> std::error_code`**: Starts the VPN tunnel data plane using an existing Android `VpnService` TUN file descriptor (taking ownership of `tunFd`).
+- **`MigrateTun(int tunFd) -> std::error_code`**: Migrates an active tunnel session to a new TUN file descriptor (taking ownership of `tunFd` and closing the previous one).
 
 ---
 
