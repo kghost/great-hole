@@ -1200,6 +1200,124 @@ TEST(VpnClientMultiChannelTest, DropUnmatchedInputPacketDoesNotStallPipeline) {
   EXPECT_TRUE(testPassed);
 }
 
+TEST(VpnClientMultiChannelTest, AccumulatedStatsAcrossReconnect) {
+  boost::asio::io_context io;
+  Omni::Fiber::AsioExecutor executor(io.get_executor());
+  Omni::Fiber::Manager manager(executor);
+
+  std::shared_ptr<VpnClientMultiChannelSession> resolvedSession;
+  int selectorCalls = 0;
+  RoutingSelector selector(resolvedSession, selectorCalls);
+  auto tracker = std::make_shared<ConnectionTracker>(io.get_executor());
+  auto mockTun = std::make_shared<MockEndpoint>();
+  MockDataPlaneCallbacks callbacks;
+  auto connTrack = std::make_shared<VpnClientMultiChannel>(io.get_executor(), callbacks, tracker, selector);
+
+  bool testPassed = false;
+
+  manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
+    auto& current = co_await Omni::Fiber::GetCurrentOmniFiber();
+    auto udpServer = std::make_shared<UdpDynMux>(
+        io.get_executor(), boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
+    auto udpClient = std::make_shared<UdpDynMux>(
+        io.get_executor(), boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
+
+    EXPECT_FALSE(co_await connTrack->Start(mockTun, udpServer, std::vector<std::shared_ptr<Filter>>{}));
+    EXPECT_FALSE(co_await udpClient->Start());
+
+    UdpDynMux::PskType psk = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    auto sessionWeak = connTrack->RegisterChannel(psk, "127.0.0.1:0");
+    resolvedSession = sessionWeak.lock();
+    co_await connTrack->StartChannel(sessionWeak);
+
+    TestTarget clientTarget;
+    auto resolver = std::make_shared<ResolverStaticEndpoint>(udpServer->LocalEndpoint());
+    auto clientChannel = co_await udpClient->CreateChannel(psk, clientTarget, resolver);
+    EXPECT_NE(clientChannel, nullptr);
+
+    while (!resolvedSession->State.template IsState<VpnClientMultiChannelSession::State::kRunning>()) {
+      boost::asio::steady_timer waitTimer(io.get_executor());
+      waitTimer.expires_after(std::chrono::milliseconds(10));
+      co_await waitTimer.async_wait(Omni::Fiber::AsioUseFiber);
+    }
+
+    Cancel cancelObj;
+    auto localIp = boost::asio::ip::make_address_v4("10.0.0.2");
+    auto remoteIp = boost::asio::ip::make_address_v4("10.0.0.1");
+
+    auto sendAndVerifyRoundTrip = [&](uint16_t srcPort) -> Omni::Fiber::Coroutine<std::pair<uint64_t, uint64_t>> {
+      auto outbound = CreateTestIPv4Packet(localIp, remoteIp, 17, CreateUdpPayload(srcPort, 5000));
+      auto outboundSize = outbound.DataSize();
+      mockTun->PushRead(std::move(outbound));
+
+      Packet rxClient;
+      EXPECT_FALSE(co_await clientChannel->Read(rxClient, cancelObj));
+
+      auto reply = CreateTestIPv4Packet(remoteIp, localIp, 17, CreateUdpPayload(5000, srcPort));
+      auto replySize = reply.DataSize();
+      EXPECT_FALSE(co_await clientChannel->Write(reply, cancelObj));
+
+      Packet rxTun = co_await mockTun->PopWrite(cancelObj);
+      EXPECT_EQ(rxTun.DataSize(), replySize);
+      co_return std::pair{outboundSize, replySize};
+    };
+
+    auto [fwdSize1, bwdSize1] = co_await sendAndVerifyRoundTrip(6000);
+    auto stats1 = VpnClientMultiChannel::GetStats(sessionWeak);
+    EXPECT_TRUE(stats1.has_value());
+    if (stats1.has_value()) {
+      EXPECT_EQ(stats1->ForwardPackets, 1U);
+      EXPECT_EQ(stats1->BackwardPackets, 1U);
+      EXPECT_GE(stats1->ForwardBytes, fwdSize1);
+      EXPECT_EQ(stats1->BackwardBytes, bwdSize1);
+    }
+
+    // Stop channel (kRunning -> kStopping -> kNone), stats should be accumulated
+    co_await udpClient->RemoveChannel(clientChannel);
+    co_await connTrack->StopChannel(sessionWeak);
+    EXPECT_FALSE(VpnClientMultiChannel::GetStats(sessionWeak).has_value());
+    EXPECT_EQ(resolvedSession->AccumulatedStats.ForwardPackets, 1U);
+    EXPECT_EQ(resolvedSession->AccumulatedStats.BackwardPackets, 1U);
+    if (stats1.has_value()) {
+      EXPECT_EQ(resolvedSession->AccumulatedStats.ForwardBytes, stats1->ForwardBytes);
+      EXPECT_EQ(resolvedSession->AccumulatedStats.BackwardBytes, stats1->BackwardBytes);
+    }
+
+    // Reconnect channel and send more traffic; GetStats should reflect accumulated + current pipeline stats
+    co_await connTrack->StartChannel(sessionWeak);
+    clientChannel = co_await udpClient->CreateChannel(psk, clientTarget, resolver);
+    EXPECT_NE(clientChannel, nullptr);
+
+    while (!resolvedSession->State.template IsState<VpnClientMultiChannelSession::State::kRunning>()) {
+      boost::asio::steady_timer waitTimer(io.get_executor());
+      waitTimer.expires_after(std::chrono::milliseconds(10));
+      co_await waitTimer.async_wait(Omni::Fiber::AsioUseFiber);
+    }
+
+    auto [fwdSize2, bwdSize2] = co_await sendAndVerifyRoundTrip(6001);
+    auto stats2 = VpnClientMultiChannel::GetStats(sessionWeak);
+    EXPECT_TRUE(stats2.has_value());
+    if (stats2.has_value() && stats1.has_value()) {
+      EXPECT_EQ(stats2->ForwardPackets, 2U);
+      EXPECT_EQ(stats2->BackwardPackets, 2U);
+      EXPECT_GE(stats2->ForwardBytes, stats1->ForwardBytes + fwdSize2);
+      EXPECT_EQ(stats2->BackwardBytes, stats1->BackwardBytes + bwdSize2);
+    }
+
+    co_await udpClient->RemoveChannel(clientChannel);
+    co_await connTrack->Stop();
+    co_await udpClient->Stop();
+    co_await current.WaitAll();
+
+    testPassed = true;
+    co_return;
+  });
+
+  io.restart();
+  io.run();
+  EXPECT_TRUE(testPassed);
+}
+
 auto main(int argc, char* argv[]) -> int {
   if (std::getenv("OMNI_TIMETRAVEL_IS_CHILD")) {
     std::cout << "[Child] Running Google Test suite..." << std::endl;

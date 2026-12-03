@@ -141,6 +141,7 @@ public:
 
   const UdpDynMux::PskType psk;
   const std::string address;
+  Interface::TrafficStats AccumulatedStats;
 
   enum class State : uint8_t {
     kNone,             // StartChannel is not called

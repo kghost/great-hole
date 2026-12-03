@@ -536,6 +536,7 @@ auto VpnClientMultiChannel::OnChannelClosed(UdpDynMux::ChannelNotificationTarget
       [&](C<VpnClientMultiChannelSession::State::kRunning>,
           auto& data) -> Omni::Fiber::Coroutine<VpnClientMultiChannelSession::ActionStopped> {
         co_await data.SessionPipeline->Stop();
+        session->AccumulatedStats += data.SessionPipeline->GetTrafficStats();
         co_await data.ChannelSide->Stop();
         _Callbacks.OnEndpointStateChanged(session, Interface::TunnelState::Starting, "");
         co_return VpnClientMultiChannelSession::ActionStopped{.Channel = data.Channel};
@@ -543,6 +544,7 @@ auto VpnClientMultiChannel::OnChannelClosed(UdpDynMux::ChannelNotificationTarget
       [&](C<VpnClientMultiChannelSession::State::kStopping>,
           auto& data) -> Omni::Fiber::Coroutine<VpnClientMultiChannelSession::ActionStopped> {
         co_await data.SessionPipeline->Stop();
+        session->AccumulatedStats += data.SessionPipeline->GetTrafficStats();
         co_await data.ChannelSide->Stop();
         _Callbacks.OnEndpointStateChanged(session, Interface::TunnelState::Stopped, "");
         co_return VpnClientMultiChannelSession::ActionStopped{.Channel = data.Channel};
@@ -620,11 +622,11 @@ auto VpnClientMultiChannel::GetStats(const std::weak_ptr<VpnClientMultiChannelSe
     }
     if (session->State.IsState<VpnClientMultiChannelSession::State::kRunning>()) {
       auto& data = session->State.GetData<VpnClientMultiChannelSession::State::kRunning>();
-      return Interface::VpnTrafficStats{data.SessionPipeline->GetTrafficStats(), state,
+      return Interface::VpnTrafficStats{session->AccumulatedStats + data.SessionPipeline->GetTrafficStats(), state,
                                         data.Channel->GetRoundTripTime().count()};
     } else if (session->State.IsState<VpnClientMultiChannelSession::State::kStopping>()) {
       auto& data = session->State.GetData<VpnClientMultiChannelSession::State::kStopping>();
-      return Interface::VpnTrafficStats{data.SessionPipeline->GetTrafficStats(), state,
+      return Interface::VpnTrafficStats{session->AccumulatedStats + data.SessionPipeline->GetTrafficStats(), state,
                                         data.Channel->GetRoundTripTime().count()};
     }
   }

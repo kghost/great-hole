@@ -128,7 +128,9 @@ A `PolicyRule` combines a `PolicyScope` (`SingleProcess` or `ProcessSubtree`) wi
 - `PolicyRule::VpnSplitRoute`: Route using internal per-port split rules (`std::weak_ptr<gh::VpnSplitRule>`).
 
 ### Traffic Statistics
-- `TrafficStats`: Tracks `ForwardBytes`, `BackwardBytes`, `ForwardPackets`, `BackwardPackets`, with helper mutators `OnForward(uint64_t bytes)` and `OnBackword(uint64_t bytes)`.
+- `TrafficStats`: Tracks `ForwardBytes`, `BackwardBytes`, `ForwardPackets`, `BackwardPackets`, with helper mutators `OnForward(uint64_t bytes)` and `OnBackword(uint64_t bytes)` (and `+` / `+=` operators).
+  - **Forward** (`ForwardBytes`, `ForwardPackets`): Outbound traffic from this client to the `VpnEndpoint` (upload / TX).
+  - **Backward** (`BackwardBytes`, `BackwardPackets`): Inbound traffic from the `VpnEndpoint` to this client (download / RX).
 - `VpnTrafficStats`: Extends `TrafficStats` with `TunnelState State` and `int64_t RttMs`.
 
 ### Callback Interfaces

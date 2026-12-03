@@ -59,6 +59,19 @@ struct TrafficStats {
     BackwardBytes += bytes;
     BackwardPackets++;
   }
+
+  auto operator+=(const TrafficStats& other) -> TrafficStats& {
+    ForwardBytes += other.ForwardBytes;
+    BackwardBytes += other.BackwardBytes;
+    ForwardPackets += other.ForwardPackets;
+    BackwardPackets += other.BackwardPackets;
+    return *this;
+  }
+
+  friend auto operator+(TrafficStats lhs, const TrafficStats& rhs) -> TrafficStats {
+    lhs += rhs;
+    return lhs;
+  }
 };
 
 struct VpnTrafficStats : public TrafficStats {
