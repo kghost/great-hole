@@ -22,7 +22,7 @@
 #include "ExternalQueue.hpp"
 #include "Logger.hpp"
 #include "ServiceBase.hpp"
-#include "TunnelDataPlane.hpp"
+#include "RoutingModeWinDivert.hpp"
 
 namespace gh::windows::network {
 

@@ -28,7 +28,7 @@ graph TD
 
         subgraph C++ Background Thread (Asio Loop)
             ConnTrack[gh::ConnectionTracker]
-            DataPlane[gh::TunnelDataPlane]
+            DataPlane[gh::VpnClient]
         end
     end
 
@@ -108,12 +108,12 @@ The `PolicyRegistry` stores user-defined rules.
 - **Default Route**: Defines the default route when no path-specific rules match.
 
 ### 3.4. Policy Selector (`gh::policy::PolicySelector`) & `VpnSplitRule` (`gh::VpnSplitRule`)
-The `PolicySelector` implements the `TunnelDataPlanePolicyResolverCallback` interface and coordinates policy resolution:
+The `PolicySelector` implements the `VpnPolicyResolverCallback` interface and coordinates policy resolution:
 1. It queries `FlowTracker` for the `ProcessId` of the connection key.
 2. If the PID is found, it queries `ProcessTreeTracker` for the policy associated with that PID.
 3. For the VPN software process itself (`_CurrentProcess`), `ProcessTreeTracker` registers `PolicyRule::VpnSplitRoute` (with `PolicyScope::ProcessSubtree`) holding a `std::weak_ptr<VpnSplitRule>`.
-4. `VpnSplitRule` (in `src/application/VpnSplitRule.hpp`) defines a pure virtual `VpnSplitRule::Callback` interface (`Resolve(const ConnectionTracker::ConnectionKey& key)`) implemented by `TunnelDataPlane` and `DnsForwarder`:
-   - `TunnelDataPlane` registers itself on `Start()` to resolve the tunnel `UdpDynMux` local UDP port to `PolicyRule::ByPassRoute{}`.
+4. `VpnSplitRule` (in `src/application/VpnSplitRule.hpp`) defines a pure virtual `VpnSplitRule::Callback` interface (`Resolve(const ConnectionTracker::ConnectionKey& key)`) implemented by `VpnClient` and `DnsForwarder`:
+   - `VpnClient` registers itself on `Start()` to resolve the tunnel `UdpDynMux` local UDP port to `PolicyRule::ByPassRoute{}`.
    - `DnsForwarder` registers itself on `DoStart()` to resolve each `DnsUpstream`'s bound local UDP port to its configured `DnsUpstreamConfiguration::Action`.
    - Any other UDP port or non-UDP connection originating from the VPN process falls back to `PolicyRule::ByPassRoute{}`.
 
@@ -140,7 +140,7 @@ Since WinDivert and ETW events are asynchronous, they can arrive in any order, l
 
 ### Pending Queue & Resumer Implementation
 
-- **`VpnClientMultiChannel::Mark::Deferred`**: Stores queued packets and their `WINDIVERT_ADDRESS` in a `std::shared_ptr<Context>`.
+- **`VpnClient::Mark::Deferred`**: Stores queued packets and their `WINDIVERT_ADDRESS` in a `std::shared_ptr<Context>`.
 - **`ProcessTreeTrackerContinue` / `FlowTrackerContinue`**: Handles updating the deferred mark in-place (avoiding expensive hash map table lookups) and injects the queued packets back into the dataplane.
 
 ---
@@ -161,7 +161,7 @@ struct PolicyRule {
     struct ByPassRoute {};
     struct DiscardRoute {};
     struct EndpointRoute {
-        std::weak_ptr<VpnClientMultiChannelSession> Endpoint;
+        std::weak_ptr<VpnClientSession> Endpoint;
     };
     struct VpnSplitRoute {
         std::weak_ptr<VpnSplitRule> Rules;

@@ -13,7 +13,7 @@
 namespace gh {
 
 class VpnSplitRule;
-class VpnClientMultiChannelSession;
+class VpnClientSession;
 
 namespace Interface {
 
@@ -82,7 +82,7 @@ struct VpnTrafficStats : public TrafficStats {
   int64_t RttMs;
 };
 
-using VpnEndpoint = std::weak_ptr<VpnClientMultiChannelSession>;
+using VpnEndpoint = std::weak_ptr<VpnClientSession>;
 
 class DataPlaneCallbacks {
 public:
@@ -153,6 +153,19 @@ public:
   using DnsQueryResult = std::variant<DnsQueryResultA, DnsQueryResultAAAA>;
 
   virtual void OnDnsQueryResult(const std::string& upstream, const std::string& domain, DnsQueryResult results) = 0;
+};
+
+struct FlowConnection {
+  std::string Protocol;
+  std::string LocalAddress;
+  std::string RemoteAddress;
+  uint16_t LocalPort{0};
+  uint16_t RemotePort{0};
+};
+
+struct TrackedConnectionInfo {
+  FlowConnection Connection;
+  std::string Mark;
 };
 
 } // namespace Interface

@@ -18,7 +18,7 @@
 #include "ErrorCode.hpp"
 #include "PacketHeader.hpp"
 #include "Utils/Overload.hpp"
-#include "VpnClientMultiChannel.hpp"
+#include "VpnClient.hpp"
 
 namespace gh {
 
@@ -66,14 +66,17 @@ template <PacketAddressTypes AddressType> auto InSameSubnet(const AddressType& a
 
 } // namespace
 
-WinDivertRoutingMode::WinDivertRoutingMode(TunnelDataPlanePolicyResolverCallback& policyResolver,
+RoutingModeWinDivert::RoutingModeWinDivert(VpnPolicyResolverCallback& policyResolver,
                                            std::weak_ptr<VpnSplitRule> vpnSplitRule,
-                                           WindowsLocalAddressMonitor& windowsLocalAddressMonitor,
-                                           ConnectionTracker& connectionTracker)
+                                           WindowsLocalAddressMonitor& windowsLocalAddressMonitor)
     : _PolicyResolver(policyResolver), _VpnSplitRule(std::move(vpnSplitRule)),
-      _WindowsLocalAddressMonitor(windowsLocalAddressMonitor), _ConnectionTracker(connectionTracker) {}
+      _WindowsLocalAddressMonitor(windowsLocalAddressMonitor) {}
 
-void WinDivertRoutingMode::Configure(std::span<const Interface::IpAddress> addresses, int32_t mtu) {
+void RoutingModeWinDivert::AttachConnectionTracker(ConnectionTracker& tracker) {
+  _ConnectionTracker = tracker;
+}
+
+void RoutingModeWinDivert::Configure(std::span<const Interface::IpAddress> addresses, int32_t mtu) {
   _NatContext.Ip4Addresses.clear();
   _NatContext.Ip6Addresses.clear();
   for (const auto& address : addresses) {
@@ -88,23 +91,23 @@ void WinDivertRoutingMode::Configure(std::span<const Interface::IpAddress> addre
   _NatContext.Mtu = mtu;
 }
 
-auto WinDivertRoutingMode::CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint> {
+auto RoutingModeWinDivert::CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint> {
   return std::make_shared<WinDivert>(std::move(executor), "WinDivert", *this);
 }
 
-auto WinDivertRoutingMode::SelectOutput(const ConnectionTracker::ConnectionKey& key)
+auto RoutingModeWinDivert::SelectOutput(const ConnectionTracker::ConnectionKey& key)
     -> std::optional<ConnectionTracker::Selector::Action> {
   using Action = ConnectionTracker::Selector::Action;
   auto action = ResolvePolicyAction(_PolicyResolver, key);
   return std::visit(
       Overload{[](const Interface::PolicyRule::ByPassRoute&) -> std::optional<Action> {
-                 return Action(std::make_unique<VpnClientMultiChannel::Mark>(VpnClientMultiChannel::Mark::Bypass{}));
+                 return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
                },
                [](const Interface::PolicyRule::DiscardRoute&) -> std::optional<Action> {
-                 return Action(std::make_unique<VpnClientMultiChannel::Mark>(VpnClientMultiChannel::Mark::Discard{}));
+                 return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Discard{}));
                },
                [](const Interface::PolicyRule::VpnSplitRoute&) -> std::optional<Action> {
-                 return Action(std::make_unique<VpnClientMultiChannel::Mark>(VpnClientMultiChannel::Mark::Bypass{}));
+                 return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
                },
                [&](const Interface::PolicyRule::EndpointRoute& route) -> std::optional<Action> {
                  if (auto session = route.Endpoint.lock()) {
@@ -115,22 +118,18 @@ auto WinDivertRoutingMode::SelectOutput(const ConnectionTracker::ConnectionKey& 
                                        std::is_same_v<KeyType, ConnectionTracker::Ip4UdpKey> ||
                                        std::is_same_v<KeyType, ConnectionTracker::IcmpKey>) {
                            if (_NatContext.Ip4Addresses.empty()) {
-                             return Action(
-                                 std::make_unique<VpnClientMultiChannel::Mark>(VpnClientMultiChannel::Mark::Discard{}));
+                             return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Discard{}));
                            }
-                           return Action(std::make_unique<VpnClientMultiChannel::Mark>(
-                                             VpnClientMultiChannel::Mark::RouteVia{session}),
+                           return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::RouteVia{session}),
                                          Action::Snat4{.LocalAddress = _NatContext.Ip4Addresses[0],
                                                        .LocalPort = std::nullopt});
                          } else if constexpr (std::is_same_v<KeyType, ConnectionTracker::Ip6TcpKey> ||
                                               std::is_same_v<KeyType, ConnectionTracker::Ip6UdpKey> ||
                                               std::is_same_v<KeyType, ConnectionTracker::Icmp6Key>) {
                            if (_NatContext.Ip6Addresses.empty()) {
-                             return Action(
-                                 std::make_unique<VpnClientMultiChannel::Mark>(VpnClientMultiChannel::Mark::Discard{}));
+                             return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Discard{}));
                            }
-                           return Action(std::make_unique<VpnClientMultiChannel::Mark>(
-                                             VpnClientMultiChannel::Mark::RouteVia{session}),
+                           return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::RouteVia{session}),
                                          Action::Snat6{.LocalAddress = _NatContext.Ip6Addresses[0],
                                                        .LocalPort = std::nullopt});
                          } else {
@@ -140,20 +139,20 @@ auto WinDivertRoutingMode::SelectOutput(const ConnectionTracker::ConnectionKey& 
                        }},
                        key);
                  }
-                 return Action(std::make_unique<VpnClientMultiChannel::Mark>(VpnClientMultiChannel::Mark::Discard{}));
+                 return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Discard{}));
                }},
       action);
 }
 
-auto WinDivertRoutingMode::SelectInput(const ConnectionTracker::ConnectionKey& /*key*/,
-                                       const std::weak_ptr<VpnClientMultiChannelSession>& /*session*/)
+auto RoutingModeWinDivert::SelectInput(const ConnectionTracker::ConnectionKey& /*key*/,
+                                       const std::weak_ptr<VpnClientSession>& /*session*/)
     -> std::optional<ConnectionTracker::Selector::Action> {
   // Under WinDivert + SNAT, unsolicited inbound packets targeting the virtual tunnel IP
   // have no matching SNAT entry to reverse-translate; drop without polluting conntrack.
   return std::nullopt;
 }
 
-auto WinDivertRoutingMode::WinDivertRouteOutbound(Packet& packet) -> WinDivertRouteCallback::Result {
+auto RoutingModeWinDivert::WinDivertRouteOutbound(Packet& packet) -> WinDivertRouteCallback::Result {
   auto pass = std::visit(Overload{
                              [](std::monostate /*unused*/) -> bool { return true; },
                              [&]<PacketAddressTypes T>(const T& address) -> bool {
@@ -189,23 +188,24 @@ auto WinDivertRoutingMode::WinDivertRouteOutbound(Packet& packet) -> WinDivertRo
     return WinDivertRouteCallback::Result::Bypass;
   }
 
+  assert(_ConnectionTracker.has_value());
   RoutingMode::OutputSelector outputSelector{*this};
-  auto result =
-      _ConnectionTracker.LookupAndUpdate<ConnectionTracker::ConnectionDirectionOutput>(packet, outputSelector);
+  auto result = _ConnectionTracker->get().LookupAndUpdate<ConnectionTracker::ConnectionDirectionOutput>(packet,
+                                                                                                        outputSelector);
   if (result.has_value()) {
-    auto mark = std::dynamic_pointer_cast<VpnClientMultiChannel::Mark>(result.value());
+    auto mark = std::dynamic_pointer_cast<VpnClient::Mark>(result.value());
     return std::visit(Overload{
-                          [](VpnClientMultiChannel::Mark::ToBeSelected) -> gh::WinDivertRouteCallback::Result {
+                          [](VpnClient::Mark::ToBeSelected) -> gh::WinDivertRouteCallback::Result {
                             assert(false && "should not reach here");
                             std::unreachable();
                           },
-                          [](VpnClientMultiChannel::Mark::Bypass) -> gh::WinDivertRouteCallback::Result {
+                          [](VpnClient::Mark::Bypass) -> gh::WinDivertRouteCallback::Result {
                             return WinDivertRouteCallback::Result::Bypass;
                           },
-                          [](VpnClientMultiChannel::Mark::Discard) -> gh::WinDivertRouteCallback::Result {
+                          [](VpnClient::Mark::Discard) -> gh::WinDivertRouteCallback::Result {
                             return WinDivertRouteCallback::Result::Discard;
                           },
-                          [&packet, &mark](const VpnClientMultiChannel::Mark::RouteVia& /*routeVia*/)
+                          [&packet, &mark](const VpnClient::Mark::RouteVia& /*routeVia*/)
                               -> gh::WinDivertRouteCallback::Result {
                             packet.SetMark(mark);
                             return WinDivertRouteCallback::Result::Normal;
@@ -220,7 +220,7 @@ auto WinDivertRoutingMode::WinDivertRouteOutbound(Packet& packet) -> WinDivertRo
   return WinDivertRouteCallback::Result::Normal;
 }
 
-auto WinDivertRoutingMode::WinDivertRouteInbound(Packet& packet) -> std::optional<InterfaceIndex> {
+auto RoutingModeWinDivert::WinDivertRouteInbound(Packet& packet) -> std::optional<InterfaceIndex> {
   return std::visit(Overload{
                         [](std::monostate /*unused*/) -> std::optional<InterfaceIndex> { return std::nullopt; },
                         [&]<PacketAddressTypes T>(const T& address) -> std::optional<InterfaceIndex> {

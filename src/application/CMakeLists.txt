@@ -11,10 +11,9 @@ foreach(suffix "" "-asan")
   set(target "great-hole-application${suffix}")
 
   set(app_sources
-    VpnClientMultiChannel.cpp
     ConnectionTracker.cpp
     RoutingModeTun.cpp
-    TunnelDataPlane.cpp
+    VpnClient.cpp
   )
 
   if(WIN32)

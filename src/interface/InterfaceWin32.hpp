@@ -42,14 +42,6 @@ struct InterfaceInfo {
   std::optional<IpInterfaceInfo<Ip6Address>> V6Info;
 };
 
-struct FlowConnection {
-  std::string Protocol;
-  std::string LocalAddress;
-  std::string RemoteAddress;
-  uint16_t LocalPort{0};
-  uint16_t RemotePort{0};
-};
-
 using ProcessId = uint32_t;
 using ProcessSequence = uint64_t;
 
@@ -65,11 +57,6 @@ struct ProcessInfo {
   std::optional<ProcessSequence> ParentProcess{0};
   ProcessId InfoProcessId{0};
   std::optional<PolicyRule> Policy;
-};
-
-struct TrackedConnectionInfo {
-  FlowConnection Connection;
-  std::string Mark;
 };
 
 // Interface for the Tunnel Data Plane and Policy Engine

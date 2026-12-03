@@ -4,24 +4,31 @@
 #include <optional>
 #include <utility>
 #include <variant>
+#include <vector>
+
+#include <boost/asio/any_io_executor.hpp>
 
 #include "ConnectionTracker.hpp"
+#include "Endpoint.hpp"
+#include "EndpointUdpDynMux.hpp"
+#include "Filter.hpp"
+#include "FilterXor.hpp"
 #include "InterfaceCommonTypes.hpp"
 #include "VpnSplitRule.hpp"
 
 namespace gh {
 
-class VpnClientMultiChannelSession;
+class VpnClientSession;
 
-class TunnelDataPlanePolicyResolverCallback {
+class VpnPolicyResolverCallback {
 public:
-  explicit TunnelDataPlanePolicyResolverCallback() = default;
-  virtual ~TunnelDataPlanePolicyResolverCallback() = default;
+  explicit VpnPolicyResolverCallback() = default;
+  virtual ~VpnPolicyResolverCallback() = default;
 
-  TunnelDataPlanePolicyResolverCallback(const TunnelDataPlanePolicyResolverCallback&) = default;
-  TunnelDataPlanePolicyResolverCallback(TunnelDataPlanePolicyResolverCallback&&) = delete;
-  auto operator=(const TunnelDataPlanePolicyResolverCallback&) -> TunnelDataPlanePolicyResolverCallback& = default;
-  auto operator=(TunnelDataPlanePolicyResolverCallback&&) -> TunnelDataPlanePolicyResolverCallback& = delete;
+  VpnPolicyResolverCallback(const VpnPolicyResolverCallback&) = default;
+  VpnPolicyResolverCallback(VpnPolicyResolverCallback&&) = delete;
+  auto operator=(const VpnPolicyResolverCallback&) -> VpnPolicyResolverCallback& = default;
+  auto operator=(VpnPolicyResolverCallback&&) -> VpnPolicyResolverCallback& = delete;
 
   [[nodiscard]] virtual auto ResolvePolicy(const ConnectionTracker::ConnectionKey& key)
       -> Interface::PolicyRule::RoutingAction = 0;
@@ -37,10 +44,22 @@ public:
   RoutingMode(RoutingMode&&) = delete;
   auto operator=(RoutingMode&&) -> RoutingMode& = delete;
 
+  virtual void AttachConnectionTracker(ConnectionTracker& /*tracker*/) {}
+
+  virtual auto CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint> = 0;
+
+  virtual auto CreateUdpDynMux(boost::asio::any_io_executor executor) -> std::shared_ptr<UdpDynMux> {
+    return std::make_shared<UdpDynMux>(std::move(executor));
+  }
+
+  virtual auto CreateFilters(std::vector<char> encryptionKey) -> std::vector<std::shared_ptr<Filter>> {
+    return {std::make_shared<FilterXor>(std::move(encryptionKey))};
+  }
+
   virtual auto SelectOutput(const ConnectionTracker::ConnectionKey& key)
       -> std::optional<ConnectionTracker::Selector::Action> = 0;
   virtual auto SelectInput(const ConnectionTracker::ConnectionKey& key,
-                           const std::weak_ptr<VpnClientMultiChannelSession>& session)
+                           const std::weak_ptr<VpnClientSession>& session)
       -> std::optional<ConnectionTracker::Selector::Action> = 0;
 
   class OutputSelector final : public ConnectionTracker::Selector {
@@ -63,7 +82,7 @@ public:
 
   class InputSelector final : public ConnectionTracker::Selector {
   public:
-    explicit InputSelector(RoutingMode& mode, std::weak_ptr<VpnClientMultiChannelSession> session)
+    explicit InputSelector(RoutingMode& mode, std::weak_ptr<VpnClientSession> session)
         : _Mode(mode), _Session(std::move(session)) {}
     ~InputSelector() override = default;
 
@@ -78,11 +97,11 @@ public:
 
   private:
     RoutingMode& _Mode;
-    std::weak_ptr<VpnClientMultiChannelSession> _Session;
+    std::weak_ptr<VpnClientSession> _Session;
   };
 
 protected:
-  static auto ResolvePolicyAction(TunnelDataPlanePolicyResolverCallback& policyResolver,
+  static auto ResolvePolicyAction(VpnPolicyResolverCallback& policyResolver,
                                   const ConnectionTracker::ConnectionKey& key)
       -> Interface::PolicyRule::RoutingAction {
     auto action = policyResolver.ResolvePolicy(key);

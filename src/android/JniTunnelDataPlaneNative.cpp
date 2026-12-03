@@ -89,14 +89,14 @@ public:
   auto GetTrafficStats(jlong endpointHandle) -> std::optional<Interface::VpnTrafficStats>;
 
 private:
-  auto FindEndpoint(const VpnClientMultiChannelSession* ptr) const -> Interface::VpnEndpoint;
+  auto FindEndpoint(const VpnClientSession* ptr) const -> Interface::VpnEndpoint;
 
   jobject _Callbacks = nullptr;
   jobject _ConnectivityManager = nullptr;
   std::shared_ptr<Interface::PlatformInterface> _Platform;
 
   mutable std::mutex _EndpointMutex;
-  std::unordered_map<const VpnClientMultiChannelSession*, Interface::VpnEndpoint> _EndpointMap;
+  std::unordered_map<const VpnClientSession*, Interface::VpnEndpoint> _EndpointMap;
 
   std::atomic<bool> _Stopped{false};
 };
@@ -166,7 +166,7 @@ auto JniSession::AddEndpoint(const Interface::PlatformInterface::PskType& psk, c
 
 void JniSession::RemoveEndpoint(jlong handle) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast, performance-no-int-to-ptr)
-  auto* ptr = reinterpret_cast<VpnClientMultiChannelSession*>(handle);
+  auto* ptr = reinterpret_cast<VpnClientSession*>(handle);
   Interface::VpnEndpoint endpoint;
   {
     std::lock_guard lock(_EndpointMutex);
@@ -189,7 +189,7 @@ void JniSession::StopEndpoint(jlong /*handle*/) {
   // Managed by remove or stop
 }
 
-auto JniSession::FindEndpoint(const VpnClientMultiChannelSession* ptr) const -> Interface::VpnEndpoint {
+auto JniSession::FindEndpoint(const VpnClientSession* ptr) const -> Interface::VpnEndpoint {
   std::lock_guard lock(_EndpointMutex);
   auto iter = _EndpointMap.find(ptr);
   return iter != _EndpointMap.end() ? iter->second : Interface::VpnEndpoint{};
@@ -238,7 +238,7 @@ auto JniSession::ResolveFlow(uint8_t protocol, const Interface::IpAddress& local
 
   if (endpointHandle != 0) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast, performance-no-int-to-ptr)
-    auto endpoint = FindEndpoint(reinterpret_cast<const VpnClientMultiChannelSession*>(endpointHandle));
+    auto endpoint = FindEndpoint(reinterpret_cast<const VpnClientSession*>(endpointHandle));
     if (auto sharedSession = endpoint.lock()) {
       return Interface::PolicyRule::EndpointRoute{endpoint};
     }
@@ -293,7 +293,7 @@ void JniSession::OnEndpointStateChanged(Interface::VpnEndpoint endpoint, Interfa
 
 auto JniSession::GetTrafficStats(jlong endpointHandle) -> std::optional<Interface::VpnTrafficStats> {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast, performance-no-int-to-ptr)
-  auto endpoint = FindEndpoint(reinterpret_cast<const VpnClientMultiChannelSession*>(endpointHandle));
+  auto endpoint = FindEndpoint(reinterpret_cast<const VpnClientSession*>(endpointHandle));
   if (endpoint.expired()) {
     return std::nullopt;
   }

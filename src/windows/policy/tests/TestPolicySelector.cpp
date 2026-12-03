@@ -11,7 +11,7 @@
 #include "Manager.hpp"
 #include "PolicyRegistry.hpp"
 #include "PolicySelector.hpp"
-#include "VpnClientMultiChannel.hpp"
+#include "VpnClient.hpp"
 #include "VpnSplitRule.hpp"
 
 using namespace gh;
@@ -176,7 +176,7 @@ TEST_F(TestPolicySelector, VpnSplitRouteResolvesTunnelAndDnsCallbacksAndFallsBac
   boost::asio::any_io_executor asioExecutor = ioContext.get_executor();
   PolicySelector selector(asioExecutor, reg, splitRule);
 
-  auto session = std::make_shared<VpnClientMultiChannelSession>(UdpDynMux::PskType{}, "vpn-dns-endpoint");
+  auto session = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "vpn-dns-endpoint");
   MockSplitCallback tunnelCallback(40000, PolicyRule::ByPassRoute{});
   MockSplitCallback dnsEndpointCallback(50001, PolicyRule::EndpointRoute{session});
   MockSplitCallback dnsDiscardCallback(50002, PolicyRule::DiscardRoute{});

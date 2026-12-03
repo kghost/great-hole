@@ -26,7 +26,7 @@ sequenceDiagram
     participant Impl as PlatformImpl
     participant Queue as TaskQueue (EventQueue)
     participant Asio as Boost.Asio Thread (Fibers)
-    participant DP as gh::TunnelDataPlane
+    participant DP as gh::VpnClient
     participant PE as gh::policy::PolicyEngine
 
     Note over Client, Asio: Stage 1: Starting the Engine
@@ -37,7 +37,7 @@ sequenceDiagram
     Asio->>Queue: co_await Task
     Queue-->>Asio: Pop Task
     Asio->>PE: Start()
-    Asio->>DP: Construct TunnelDataPlane & VpnClientMultiChannel
+    Asio->>DP: Construct VpnClient with RoutingModeWinDivert
     Asio->>Client: promise.set_value() (Unblocks)
     Client-->>Client: Returns std::error_code
 
@@ -45,7 +45,7 @@ sequenceDiagram
     Client->>Impl: AddEndpoint(psk, address)
     Impl->>Queue: Push(lambda task)
     Asio->>DP: AddEndpoint(psk, address)
-    DP-->>Client: Returns VpnEndpoint (weak_ptr<VpnClientMultiChannelSession>)
+    DP-->>Client: Returns VpnEndpoint (weak_ptr<VpnClientSession>)
 
     Note over Client, Asio: Stage 3: Starting the VPN Data Plane
     Client->>Impl: StartVpn(addresses, mtu, key)
@@ -54,7 +54,7 @@ sequenceDiagram
     
     Asio->>Queue: co_await Task
     Queue-->>Asio: Pop Task
-    Asio->>DP: Start(addresses, mtu, key)
+    Asio->>DP: Configure RoutingModeWinDivert & Start(key)
     Asio->>Client: promise.set_value() (Unblocks)
     Client-->>Client: Returns std::error_code
 ```
@@ -70,10 +70,10 @@ Located in `src/interface/Interface.hpp`, this is a pure virtual C++ interface. 
 Located in `src/windows/Interface.cpp`, this is the concrete Windows implementation. It inherits from `gh::Interface::PlatformInterface`.
 - It implements the virtual interface functions.
 - It instantiates and owns the `boost::asio::io_context` and runs the dedicated Asio runner thread.
-- `StartEngine()` creates `context.VpnSplitRule` (`std::shared_ptr<gh::VpnSplitRule>`), initializes and starts `PolicyEngine` (passing `context.VpnSplitRule` so `_CurrentProcess` is registered with `PolicyRule::VpnSplitRoute`) and `InterfaceMonitor`, and constructs `context.DataPlane` (`gh::TunnelDataPlane` with `context.VpnSplitRule`), which in turn constructs `_Client` (`gh::VpnClientMultiChannel`) once for the engine's lifetime.
+- `StartEngine()` creates `context.VpnSplitRule` (`std::shared_ptr<gh::VpnSplitRule>`), initializes and starts `PolicyEngine` (passing `context.VpnSplitRule` so `_CurrentProcess` is registered with `PolicyRule::VpnSplitRoute`) and `InterfaceMonitor`, and constructs `context.Client` (`gh::VpnClient` with a `gh::RoutingModeWinDivert` and `context.VpnSplitRule`) once for the engine's lifetime.
 - `StartDnsForwarder()` constructs `context.DnsForwarder` (`gh::dns::DnsForwarder`) with `context.VpnSplitRule` so upstream UDP ports are bound to their configured routing actions while the forwarder runs.
-- `StopVpn()` stops `context.DataPlane` without destroying it, preserving registered `VpnEndpoint` sessions across `StartVpn()` / `StopVpn()` cycles until `StopEngine()` destroys `context.DataPlane` and resets `context.VpnSplitRule`.
-- `StopEngine()` (and `JoinThread()` in `~PlatformImpl()` if the engine was not already stopped) stops `DnsForwarder`, `DataPlane`, `InterfaceMonitor`, and `PolicyEngine`, resets `VpnSplitRule`, and then calls `gh::UnloadWinDivertDriver()` once all WinDivert handles (`EndpointWinDivert` and `WinDivertFlowSniffer`) are closed so `WinDivert64.sys` is unloaded from kernel memory and unlocked on disk (skipping unload if the service belongs to another binary path or if another process still has an open WinDivert handle). Partial `StartEngine()` failures after `PolicyEngine->Start()` also invoke `gh::UnloadWinDivertDriver()` during rollback.
+- `StopVpn()` stops `context.Client` without destroying it, preserving registered `VpnEndpoint` sessions across `StartVpn()` / `StopVpn()` cycles until `StopEngine()` destroys `context.Client` and resets `context.VpnSplitRule`.
+- `StopEngine()` (and `JoinThread()` in `~PlatformImpl()` if the engine was not already stopped) stops `DnsForwarder`, `Client`, `InterfaceMonitor`, and `PolicyEngine`, resets `VpnSplitRule`, and then calls `gh::UnloadWinDivertDriver()` once all WinDivert handles (`EndpointWinDivert` and `WinDivertFlowSniffer`) are closed so `WinDivert64.sys` is unloaded from kernel memory and unlocked on disk (skipping unload if the service belongs to another binary path or if another process still has an open WinDivert handle). Partial `StartEngine()` failures after `PolicyEngine->Start()` also invoke `gh::UnloadWinDivertDriver()` during rollback.
 
 ### 2.3. Network Interface & DNS Server Control via LUID
 `PlatformImpl` exposes interface querying and DNS overriding (`OverrideDnsServers` / `RestoreDnsServers`) to the client thread using the persistent 64-bit `InterfaceLuid` as the interface identifier. Calls are marshaled through `Omni::Fiber::ExternalQueue` to execute inside the fiber runtime on `context.InterfaceMonitor`, preserving original adapter DNS settings and ensuring synchronization with IP Helper event loops.

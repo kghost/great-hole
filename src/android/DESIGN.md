@@ -12,7 +12,7 @@ This document describes the internal architecture of `src/android` (`great-hole-
    - Implements `gh::Interface::PlatformImpl` (inheriting `PlatformInterface`, which inherits `PlatformInterfaceAndroid` on `__ANDROID__`) and `gh::Interface::CreatePlatform()`.
    - Owns a `boost::asio::io_context`, a dedicated worker `std::thread` running `Omni::Fiber::Manager`, and an `Omni::Fiber::ExternalQueue<BridgeTask>`.
    - Marshals synchronous `PlatformInterface` / `PlatformInterfaceAndroid` calls onto the fiber event loop using `std::promise`/`std::future`.
-   - Adapts `TunnelDataPlanePolicyResolverCallback` (`ConnectionTracker::ConnectionKey`) to `gh::Interface::FlowPolicyResolver::ResolveFlow(...)` via `PolicyResolverAdapter`.
+   - Adapts `VpnPolicyResolverCallback` (`ConnectionTracker::ConnectionKey`) to `gh::Interface::FlowPolicyResolver::ResolveFlow(...)` via `PolicyResolverAdapter`, and constructs `gh::VpnClient` with a `gh::RoutingModeAndroid` (`RoutingModeAndroid.hpp/.cpp`, inheriting `RoutingModeTun` and managing Android's `tunFd` lifecycle for `Start` and `MigrateTun`).
    - Stubs `StartVpn(addresses, ...)` and DNS forwarder methods (`StartDnsForwarder`, `StopDnsForwarder`, `GetDnsForwarderConfiguration`) with `std::errc::not_supported` / empty config, as Android uses `StartVpnWithFd` and `MigrateTun`.
 
 2. **`androidhole_dataplane` (`JniTunnelDataPlaneNative.cpp`)**:

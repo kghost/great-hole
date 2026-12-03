@@ -2,6 +2,7 @@
 
 add_library(great-hole-android STATIC
   Interface.cpp
+  RoutingModeAndroid.cpp
 )
 
 target_include_directories(great-hole-android PRIVATE

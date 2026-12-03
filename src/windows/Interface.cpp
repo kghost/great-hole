@@ -21,8 +21,8 @@
 #include "Logger.hpp"
 #include "Manager.hpp"
 #include "PolicyEngine.hpp"
-#include "TunnelDataPlane.hpp"
-#include "VpnClientMultiChannel.hpp"
+#include "RoutingModeWinDivert.hpp"
+#include "VpnClient.hpp"
 #include "VpnSplitRule.hpp"
 #include "WinDivertDriver.hpp"
 
@@ -86,7 +86,8 @@ private:
     std::shared_ptr<gh::policy::PolicyEngine> PolicyEngine;
     std::shared_ptr<gh::windows::network::InterfaceMonitor> InterfaceMonitor;
     std::shared_ptr<gh::dns::DnsForwarder> DnsForwarder;
-    std::unique_ptr<gh::TunnelDataPlane> DataPlane;
+    std::optional<std::reference_wrapper<gh::RoutingModeWinDivert>> RoutingMode;
+    std::unique_ptr<gh::VpnClient> Client;
     gh::base::LogConfiguration LogConfig;
     bool Running = true;
   };
@@ -163,7 +164,7 @@ void PlatformImpl::TryUnloadWinDivertDriver() {
 }
 
 auto PlatformImpl::StopEngineContext(PlatformContext& context) -> Omni::Fiber::Coroutine<void> {
-  const bool hadWinDivertUsers = context.DataPlane != nullptr || context.PolicyEngine != nullptr;
+  const bool hadWinDivertUsers = context.Client != nullptr || context.PolicyEngine != nullptr;
   if (context.DnsForwarder) {
     auto errDns = co_await context.DnsForwarder->Stop();
     if (errDns) {
@@ -171,12 +172,13 @@ auto PlatformImpl::StopEngineContext(PlatformContext& context) -> Omni::Fiber::C
     }
     context.DnsForwarder.reset();
   }
-  if (context.DataPlane) {
-    auto errDp = co_await context.DataPlane->Stop();
+  if (context.Client) {
+    auto errDp = co_await context.Client->Stop();
     if (errDp) {
-      BOOST_LOG_TRIVIAL(error) << "Failed to stop data plane: " << errDp.message();
+      BOOST_LOG_TRIVIAL(error) << "Failed to stop VPN client: " << errDp.message();
     }
-    context.DataPlane.reset();
+    context.RoutingMode.reset();
+    context.Client.reset();
   }
   if (context.InterfaceMonitor) {
     auto err = co_await context.InterfaceMonitor->Stop();
@@ -216,7 +218,7 @@ auto PlatformImpl::StartEngine() -> std::error_code {
     assert(!context.VpnSplitRule);
     assert(!context.PolicyEngine);
     assert(!context.InterfaceMonitor);
-    assert(!context.DataPlane);
+    assert(!context.Client);
     context.VpnSplitRule = std::make_shared<gh::VpnSplitRule>();
     context.PolicyEngine = std::make_shared<gh::policy::PolicyEngine>(_IoContext.get_executor(), context.VpnSplitRule);
     context.InterfaceMonitor = std::make_shared<gh::windows::network::InterfaceMonitor>(_IoContext.get_executor());
@@ -238,9 +240,11 @@ auto PlatformImpl::StartEngine() -> std::error_code {
       promise.set_value(err);
       co_return;
     }
-    context.DataPlane = std::make_unique<gh::TunnelDataPlane>(_IoContext.get_executor(),
-                                                              context.PolicyEngine->GetPolicySelector(), _Callbacks,
-                                                              *context.InterfaceMonitor, context.VpnSplitRule);
+    auto routingMode = std::make_unique<gh::RoutingModeWinDivert>(
+        context.PolicyEngine->GetPolicySelector(), context.VpnSplitRule, *context.InterfaceMonitor);
+    context.RoutingMode = *routingMode;
+    context.Client = std::make_unique<gh::VpnClient>(_IoContext.get_executor(), _Callbacks, std::move(routingMode),
+                                                     context.VpnSplitRule);
     promise.set_value(ErrorCode{});
     co_return;
   });
@@ -264,8 +268,9 @@ auto PlatformImpl::StartVpn(std::span<IpAddress> addresses, int32_t mtu, std::sp
   auto future = promise.get_future();
   std::vector<char> key(encryption_key.begin(), encryption_key.end());
   _TaskQueue.Push(
-      [&promise, key = std::move(key), addresses, mtu](auto& context) -> Omni::Fiber::Coroutine<void> {
-        auto err = co_await context.DataPlane->Start(addresses, mtu, key);
+      [&promise, key = std::move(key), addresses, mtu](auto& context) mutable -> Omni::Fiber::Coroutine<void> {
+        context.RoutingMode->get().Configure(addresses, mtu);
+        auto err = co_await context.Client->Start(std::move(key));
         if (err) {
           promise.set_value(err);
           co_return;
@@ -280,7 +285,7 @@ auto PlatformImpl::StopVpn() -> std::error_code {
   std::promise<ErrorCode> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise](auto& context) -> Omni::Fiber::Coroutine<void> {
-    auto err = co_await context.DataPlane->Stop();
+    auto err = co_await context.Client->Stop();
     if (err) {
       promise.set_value(err);
       co_return;
@@ -292,10 +297,10 @@ auto PlatformImpl::StopVpn() -> std::error_code {
 }
 
 auto PlatformImpl::AddEndpoint(const PskType& psk, const std::string& address) -> VpnEndpoint {
-  std::promise<std::weak_ptr<gh::VpnClientMultiChannelSession>> promise;
+  std::promise<std::weak_ptr<gh::VpnClientSession>> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise, psk, address](auto& context) -> Omni::Fiber::Coroutine<void> {
-    promise.set_value(context.DataPlane->AddEndpoint(psk, address));
+    promise.set_value(context.Client->AddEndpoint(psk, address));
     co_return;
   });
   return VpnEndpoint{future.get()};
@@ -305,7 +310,7 @@ void PlatformImpl::RemoveEndpoint(VpnEndpoint endpoint) {
   std::promise<void> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise, endpoint](auto& context) -> Omni::Fiber::Coroutine<void> {
-    context.DataPlane->RemoveEndpoint(endpoint);
+    context.Client->RemoveEndpoint(endpoint);
     promise.set_value();
     co_return;
   });
@@ -316,7 +321,7 @@ void PlatformImpl::StartEndpoint(VpnEndpoint endpoint) {
   std::promise<void> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise, endpoint](auto& context) -> Omni::Fiber::Coroutine<void> {
-    co_await context.DataPlane->StartEndpoint(endpoint);
+    co_await context.Client->StartEndpoint(endpoint);
     promise.set_value();
     co_return;
   });
@@ -327,7 +332,7 @@ void PlatformImpl::StopEndpoint(VpnEndpoint endpoint) {
   std::promise<void> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise, endpoint](auto& context) -> Omni::Fiber::Coroutine<void> {
-    co_await context.DataPlane->StopEndpoint(endpoint);
+    co_await context.Client->StopEndpoint(endpoint);
     promise.set_value();
     co_return;
   });
@@ -338,7 +343,7 @@ auto PlatformImpl::GetTrafficStats(VpnEndpoint endpoint) -> std::optional<VpnTra
   std::promise<std::optional<VpnTrafficStats>> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise, endpoint](auto& context) -> Omni::Fiber::Coroutine<void> {
-    promise.set_value(context.DataPlane->GetTrafficStats(endpoint));
+    promise.set_value(context.Client->GetTrafficStats(endpoint));
     co_return;
   });
   return future.get();
@@ -502,7 +507,7 @@ auto PlatformImpl::GetConnections() -> std::vector<TrackedConnectionInfo> {
   std::promise<std::vector<TrackedConnectionInfo>> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise](auto& context) -> Omni::Fiber::Coroutine<void> {
-    auto connections = context.DataPlane->GetConnections();
+    auto connections = context.Client->GetConnections();
     promise.set_value(std::move(connections));
     co_return;
   });

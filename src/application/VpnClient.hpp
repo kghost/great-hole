@@ -1,7 +1,5 @@
 #pragma once
 
-#include <boost/asio.hpp>
-#include <boost/asio/any_io_executor.hpp>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -9,6 +7,10 @@
 #include <string>
 #include <utility>
 #include <variant>
+#include <vector>
+
+#include <boost/asio.hpp>
+#include <boost/asio/any_io_executor.hpp>
 
 #include "ConnectionTracker.hpp"
 #include "Coroutine.hpp"
@@ -23,12 +25,13 @@
 #include "RoutingMode.hpp"
 #include "ServiceBase.hpp"
 #include "StateMachine.hpp"
+#include "VpnSplitRule.hpp"
 
 namespace gh {
 
-class VpnClientMultiChannelSession;
+class VpnClientSession;
 
-class VpnClientMultiChannel : public ServiceBase, public UdpDynMux::ChannelNotification {
+class VpnClient : public ServiceBase, public UdpDynMux::ChannelNotification, public VpnSplitRule::Callback {
 public:
   class TunSideEndpoint;
   class ChannelSideEndpoint;
@@ -39,7 +42,7 @@ public:
     struct Bypass {};
     struct Discard {};
     struct RouteVia {
-      std::weak_ptr<VpnClientMultiChannelSession> Endpoint;
+      std::weak_ptr<VpnClientSession> Endpoint;
     };
     using ValueType = std::variant<ToBeSelected, Bypass, Discard, RouteVia>;
 
@@ -63,16 +66,16 @@ public:
     ValueType _Value;
   };
 
-  VpnClientMultiChannel(boost::asio::any_io_executor executor, Interface::DataPlaneCallbacks& callbacks,
-                        std::shared_ptr<ConnectionTracker> tracker, RoutingMode& routingMode);
-  ~VpnClientMultiChannel() override;
+  VpnClient(boost::asio::any_io_executor executor, Interface::DataPlaneCallbacks& callbacks,
+            std::unique_ptr<RoutingMode> routingMode, std::weak_ptr<VpnSplitRule> vpnSplitRule = {});
+  ~VpnClient() override;
 
-  VpnClientMultiChannel(const VpnClientMultiChannel&) = delete;
-  auto operator=(const VpnClientMultiChannel&) -> VpnClientMultiChannel& = delete;
-  VpnClientMultiChannel(VpnClientMultiChannel&&) = delete;
-  auto operator=(VpnClientMultiChannel&&) -> VpnClientMultiChannel& = delete;
+  VpnClient(const VpnClient&) = delete;
+  auto operator=(const VpnClient&) -> VpnClient& = delete;
+  VpnClient(VpnClient&&) = delete;
+  auto operator=(VpnClient&&) -> VpnClient& = delete;
 
-  auto GetName() const -> std::string override;
+  [[nodiscard]] auto GetName() const -> std::string override;
   [[nodiscard]] auto GetLocalPort() const -> std::optional<uint16_t> {
     if (_RunningContext.has_value() && _RunningContext->UdpDynMux) {
       return _RunningContext->UdpDynMux->LocalEndpoint().port();
@@ -80,19 +83,22 @@ public:
     return std::nullopt;
   }
 
-  auto Start(std::shared_ptr<Endpoint> tun, std::shared_ptr<UdpDynMux> udpDynMux,
-             std::vector<std::shared_ptr<Filter>> filters) -> Omni::Fiber::Coroutine<ErrorCode>;
+  auto Start() -> Omni::Fiber::Coroutine<ErrorCode> override;
+  auto Start(std::vector<char> encryptionKey) -> Omni::Fiber::Coroutine<ErrorCode>;
+  auto Stop() -> Omni::Fiber::Coroutine<ErrorCode> override;
+  auto MigrateTun() -> Omni::Fiber::Coroutine<ErrorCode>;
 
-  auto RegisterChannel(const UdpDynMux::PskType& psk, const std::string& address)
-      -> std::weak_ptr<VpnClientMultiChannelSession>;
-  void UnregisterChannel(const std::weak_ptr<VpnClientMultiChannelSession>& weak);
+  auto AddEndpoint(const UdpDynMux::PskType& psk, const std::string& address) -> std::weak_ptr<VpnClientSession>;
+  void RemoveEndpoint(const std::weak_ptr<VpnClientSession>& weak);
 
-  auto StartChannel(const std::weak_ptr<VpnClientMultiChannelSession>& weak) -> Omni::Fiber::Coroutine<void>;
-  auto StopChannel(const std::weak_ptr<VpnClientMultiChannelSession>& weak) -> Omni::Fiber::Coroutine<void>;
+  auto StartEndpoint(const std::weak_ptr<VpnClientSession>& weak) -> Omni::Fiber::Coroutine<void>;
+  auto StopEndpoint(const std::weak_ptr<VpnClientSession>& weak) -> Omni::Fiber::Coroutine<void>;
 
-  auto MigrateTun(std::shared_ptr<Endpoint> newTun) -> Omni::Fiber::Coroutine<ErrorCode>;
+  [[nodiscard]] auto Resolve(const ConnectionTracker::ConnectionKey& key) const
+      -> std::optional<Interface::PolicyRule::RoutingAction> override;
+  [[nodiscard]] auto GetConnections() const -> std::vector<Interface::TrackedConnectionInfo>;
 
-  static auto GetStats(const std::weak_ptr<VpnClientMultiChannelSession>& weak)
+  static auto GetTrafficStats(const std::weak_ptr<VpnClientSession>& weak)
       -> std::optional<Interface::VpnTrafficStats>;
 
   auto OnChannelEstablished(UdpDynMux::ChannelNotificationTarget& target) -> Omni::Fiber::Coroutine<void> override;
@@ -105,8 +111,8 @@ protected:
 
 private:
   struct RunningContext {
-    RunningContext(VpnClientMultiChannel& parent, std::shared_ptr<Endpoint> tun,
-                   std::shared_ptr<gh::UdpDynMux> udpDynMux, std::vector<std::shared_ptr<Filter>> filters);
+    RunningContext(VpnClient& parent, std::shared_ptr<Endpoint> tun, std::shared_ptr<gh::UdpDynMux> udpDynMux,
+                   std::vector<std::shared_ptr<Filter>> filters);
 
     std::shared_ptr<Endpoint> Tun;
     std::shared_ptr<gh::UdpDynMux> UdpDynMux;
@@ -119,23 +125,23 @@ private:
   boost::asio::any_io_executor _Executor;
   Interface::DataPlaneCallbacks& _Callbacks;
   std::shared_ptr<ConnectionTracker> _ConnectionTracker;
-  RoutingMode& _RoutingMode;
+  std::unique_ptr<RoutingMode> _RoutingMode;
+  std::weak_ptr<VpnSplitRule> _VpnSplitRule;
 
-  std::set<std::shared_ptr<VpnClientMultiChannelSession>, std::owner_less<>> _Sessions;
+  std::set<std::shared_ptr<VpnClientSession>, std::owner_less<>> _Sessions;
   std::optional<RunningContext> _RunningContext;
 };
 
-class VpnClientMultiChannelSession : public UdpDynMux::ChannelNotificationTarget,
-                                     public std::enable_shared_from_this<VpnClientMultiChannelSession> {
+class VpnClientSession : public UdpDynMux::ChannelNotificationTarget,
+                         public std::enable_shared_from_this<VpnClientSession> {
 public:
-  explicit VpnClientMultiChannelSession(UdpDynMux::PskType psk, std::string address)
-      : psk(psk), address(std::move(address)) {}
-  ~VpnClientMultiChannelSession() override = default;
+  explicit VpnClientSession(UdpDynMux::PskType psk, std::string address) : psk(psk), address(std::move(address)) {}
+  ~VpnClientSession() override = default;
 
-  VpnClientMultiChannelSession(const VpnClientMultiChannelSession&) = delete;
-  auto operator=(const VpnClientMultiChannelSession&) -> VpnClientMultiChannelSession& = delete;
-  VpnClientMultiChannelSession(VpnClientMultiChannelSession&&) = delete;
-  auto operator=(VpnClientMultiChannelSession&&) -> VpnClientMultiChannelSession& = delete;
+  VpnClientSession(const VpnClientSession&) = delete;
+  auto operator=(const VpnClientSession&) -> VpnClientSession& = delete;
+  VpnClientSession(VpnClientSession&&) = delete;
+  auto operator=(VpnClientSession&&) -> VpnClientSession& = delete;
 
   [[nodiscard]] auto GetDescription() const -> std::string { return address; }
 
@@ -144,11 +150,11 @@ public:
   Interface::TrafficStats AccumulatedStats;
 
   enum class State : uint8_t {
-    kNone,             // StartChannel is not called
-    kStarting,         // StartChannel is called, not established
-    kStartInterrupted, // StartChannel is called, StopChannel is called before established
+    kNone,             // StartEndpoint is not called
+    kStarting,         // StartEndpoint is called, not established
+    kStartInterrupted, // StartEndpoint is called, StopEndpoint is called before established
     kRunning,          // OnChannelEstablished is received
-    kStopping,         // StopChannel is called, OnChannelClosed is not received
+    kStopping,         // StopEndpoint is called, OnChannelClosed is not received
   };
 
   struct ActionStart {
@@ -160,12 +166,12 @@ public:
   struct ActionClosed {};
   struct ActionStarted {
     std::shared_ptr<UdpDynMux::Channel> Channel;
-    std::shared_ptr<VpnClientMultiChannel::ChannelSideEndpoint> ChannelSide;
+    std::shared_ptr<VpnClient::ChannelSideEndpoint> ChannelSide;
     std::shared_ptr<Pipeline> SessionPipeline;
   };
   struct ActionStop {
     std::shared_ptr<UdpDynMux::Channel> Channel;
-    std::shared_ptr<VpnClientMultiChannel::ChannelSideEndpoint> ChannelSide;
+    std::shared_ptr<VpnClient::ChannelSideEndpoint> ChannelSide;
     std::shared_ptr<Pipeline> SessionPipeline;
   };
   struct ActionStopped {
@@ -174,8 +180,8 @@ public:
 
   struct StateNone {
     explicit StateNone() = default;
-    explicit StateNone(const ActionStopped& action) {}
-    explicit StateNone(ActionClosed action) {}
+    explicit StateNone(const ActionStopped& /*action*/) {}
+    explicit StateNone(ActionClosed /*action*/) {}
   };
   struct StateStarting {
     explicit StateStarting(ActionStart action) : Channel(std::move(action.Channel)) {}
@@ -192,7 +198,7 @@ public:
         : Channel(std::move(action.Channel)), ChannelSide(std::move(action.ChannelSide)),
           SessionPipeline(std::move(action.SessionPipeline)) {}
     std::shared_ptr<UdpDynMux::Channel> Channel;
-    std::shared_ptr<VpnClientMultiChannel::ChannelSideEndpoint> ChannelSide;
+    std::shared_ptr<VpnClient::ChannelSideEndpoint> ChannelSide;
     std::shared_ptr<Pipeline> SessionPipeline;
   };
   struct StateStoppingData {
@@ -201,7 +207,7 @@ public:
           SessionPipeline(std::move(action.SessionPipeline)) {}
 
     std::shared_ptr<UdpDynMux::Channel> Channel;
-    std::shared_ptr<VpnClientMultiChannel::ChannelSideEndpoint> ChannelSide;
+    std::shared_ptr<VpnClient::ChannelSideEndpoint> ChannelSide;
     std::shared_ptr<Pipeline> SessionPipeline;
   };
 

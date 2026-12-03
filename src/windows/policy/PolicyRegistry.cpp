@@ -3,7 +3,7 @@
 #include <format>
 
 #include "Utils/Overload.hpp"
-#include "VpnClientMultiChannel.hpp"
+#include "VpnClient.hpp"
 
 namespace gh::policy {
 

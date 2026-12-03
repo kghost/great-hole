@@ -3,38 +3,30 @@
 #include <memory>
 #include <optional>
 
-#include <boost/asio/any_io_executor.hpp>
-
 #include "ConnectionTracker.hpp"
-#include "Endpoint.hpp"
 #include "RoutingMode.hpp"
 #include "VpnSplitRule.hpp"
 
 namespace gh {
 
-class TunRoutingMode : public RoutingMode {
+class RoutingModeTun : public RoutingMode {
 public:
-  explicit TunRoutingMode(TunnelDataPlanePolicyResolverCallback& policyResolver,
-                          std::weak_ptr<VpnSplitRule> vpnSplitRule);
-  ~TunRoutingMode() override = default;
+  explicit RoutingModeTun(VpnPolicyResolverCallback& policyResolver, std::weak_ptr<VpnSplitRule> vpnSplitRule);
+  ~RoutingModeTun() override = default;
 
-  TunRoutingMode(const TunRoutingMode&) = delete;
-  auto operator=(const TunRoutingMode&) -> TunRoutingMode& = delete;
-  TunRoutingMode(TunRoutingMode&&) = delete;
-  auto operator=(TunRoutingMode&&) -> TunRoutingMode& = delete;
-
-#ifndef _WIN32
-  static auto CreateEndpoint(boost::asio::any_io_executor executor, int tunFd) -> std::shared_ptr<Endpoint>;
-#endif
+  RoutingModeTun(const RoutingModeTun&) = delete;
+  auto operator=(const RoutingModeTun&) -> RoutingModeTun& = delete;
+  RoutingModeTun(RoutingModeTun&&) = delete;
+  auto operator=(RoutingModeTun&&) -> RoutingModeTun& = delete;
 
   auto SelectOutput(const ConnectionTracker::ConnectionKey& key)
       -> std::optional<ConnectionTracker::Selector::Action> override;
   auto SelectInput(const ConnectionTracker::ConnectionKey& key,
-                   const std::weak_ptr<VpnClientMultiChannelSession>& session)
+                   const std::weak_ptr<VpnClientSession>& session)
       -> std::optional<ConnectionTracker::Selector::Action> override;
 
 private:
-  TunnelDataPlanePolicyResolverCallback& _PolicyResolver;
+  VpnPolicyResolverCallback& _PolicyResolver;
   std::weak_ptr<VpnSplitRule> _VpnSplitRule;
 };
 

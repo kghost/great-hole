@@ -61,7 +61,7 @@ When `LookupAndUpdate<Direction>(packet, selector)` is called:
 4. If key parsing fails (e.g. invalid packet), `LookupAndUpdate` returns `std::unexpected` containing the error code.
 
 #### Connection Introspection (`GetConnections`)
-`ConnectionTracker::GetConnections()` iterates `_OutputTable` and returns `std::vector<TrackedEntry>`, where each `TrackedEntry` contains only the original outbound key (`GetOutputKey(*entryPtr)`) and the mark description string (`ConnectionEntryMark->GetDescription()`). Translated `NatKey` / SNAT info is not included in `TrackedEntry` or exposed through `TunnelDataPlane::GetConnections()` (`gh::Interface::TrackedConnectionInfo`).
+`ConnectionTracker::GetConnections()` iterates `_OutputTable` and returns `std::vector<TrackedEntry>`, where each `TrackedEntry` contains only the original outbound key (`GetOutputKey(*entryPtr)`) and the mark description string (`ConnectionEntryMark->GetDescription()`). Translated `NatKey` / SNAT info is not included in `TrackedEntry` or exposed through `VpnClient::GetConnections()` (`gh::Interface::TrackedConnectionInfo`).
 
 ---
 
@@ -86,44 +86,54 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
 
 ---
 
-## VpnClientMultiChannel, RoutingMode & TunnelDataPlane Architecture
+## VpnClient & RoutingMode Architecture
 
-`TunnelDataPlane` constructs and owns a single `ConnectionTracker` (`_ConnectionTracker`), a platform-specific `RoutingMode` (`_RoutingMode`), and a `VpnClientMultiChannel` (`_Client`) instance for its entire lifetime. `VpnClientMultiChannel` manages multiple parallel VPN connection sessions (`_Sessions`) mapped to virtual network interfaces or specific remote endpoints.
+`VpnClient` (`VpnClient.hpp/.cpp`) is a single platform-agnostic data-plane engine inheriting from `ServiceBase`, `UdpDynMux::ChannelNotification`, and `VpnSplitRule::Callback`. It owns a `ConnectionTracker` (`_ConnectionTracker`), a polymorphic `std::unique_ptr<RoutingMode>` (`_RoutingMode`), and a persistent set of `VpnClientSession` instances (`_Sessions`).
 
-### `RoutingMode` Architecture (`RoutingMode.hpp`, `RoutingModeTun.hpp/.cpp`, `RoutingModeWinDivert.hpp/.cpp`)
+### `RoutingMode` Architecture (`RoutingMode.hpp`, `RoutingModeTun.hpp/.cpp`, `RoutingModeWinDivert.hpp/.cpp`, `tests/RoutingModeForTests.hpp`)
 
-`RoutingMode` encapsulates all mode-specific packet routing, NAT configuration, input/output selector logic, and platform endpoint creation:
+`RoutingMode` encapsulates all platform-specific endpoint creation, NAT configuration, and direction-aware packet selection:
+- **Lifecycle & Factory Hooks**:
+  - `AttachConnectionTracker(ConnectionTracker& tracker)`: called in `VpnClient`'s constructor so modes that inspect conntrack directly (such as `RoutingModeWinDivert`) receive a reference without exposing `ConnectionTracker` to platform callers.
+  - `CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint>`: pure virtual; creates the per-run or migrated TUN/WinDivert/mock endpoint.
+  - `CreateUdpDynMux(boost::asio::any_io_executor executor) -> std::shared_ptr<UdpDynMux>`: virtual with default `std::make_shared<UdpDynMux>(executor)`.
+  - `CreateFilters(std::vector<char> encryptionKey) -> std::vector<std::shared_ptr<Filter>>`: virtual with default `{std::make_shared<FilterXor>(encryptionKey)}`.
 - **Zero-Allocation Direction-Aware Selection**:
   - `SelectOutput(const ConnectionTracker::ConnectionKey& key) -> std::optional<ConnectionTracker::Selector::Action>`
-  - `SelectInput(const ConnectionTracker::ConnectionKey& key, const std::weak_ptr<VpnClientMultiChannelSession>& session) -> std::optional<ConnectionTracker::Selector::Action>`
+  - `SelectInput(const ConnectionTracker::ConnectionKey& key, const std::weak_ptr<VpnClientSession>& session) -> std::optional<ConnectionTracker::Selector::Action>`
   - Stack-allocated `RoutingMode::OutputSelector` and `RoutingMode::InputSelector` adapters implement `ConnectionTracker::Selector` without heap allocation.
-- **`TunRoutingMode` (Android / Linux Direct Mode)**:
-  - `SelectOutput`: Resolves `TunnelDataPlanePolicyResolverCallback` (and `VpnSplitRule`) into `Bypass`, `Discard`, or `RouteVia{session}` with no NAT (`std::monostate{}`).
+- **`RoutingModeTun` (Direct TUN Routing Base)**:
+  - `SelectOutput`: Resolves `VpnPolicyResolverCallback` (and `VpnSplitRule`) into `Bypass`, `Discard`, or `RouteVia{session}` with no NAT (`std::monostate{}`).
   - `SelectInput`: Returns `RouteVia{session}` (no NAT) for valid sessions (or `std::nullopt` if expired) so unsolicited inbound flows bind to the originating session and outbound replies route back through it.
-  - `CreateEndpoint(executor, tunFd)`: Creates `EndpointTun` (also used by `MigrateTun`).
-- **`WinDivertRoutingMode` (Windows WinDivert + SNAT Mode, `_WIN32`)**:
+  - Leaves `CreateEndpoint(executor)` pure virtual so platform subclasses (such as `RoutingModeAndroid` in `src/android/RoutingModeAndroid.hpp/.cpp`) own OS-specific TUN endpoint creation.
+- **`RoutingModeAndroid` (`src/android/RoutingModeAndroid.hpp/.cpp`)**:
+  - Inherits `RoutingModeTun` and manages Android's `VpnService` TUN file descriptor via `SetTunFd(int)` / `DiscardPendingTunFd()` (closing unconsumed FDs automatically) and `CreateEndpoint(executor)` (`EndpointTun`).
+- **`RoutingModeWinDivert` (Windows WinDivert + SNAT Mode, `_WIN32`)**:
   - Owns `_NatContext` (`Ip4Addresses`, `Ip6Addresses`, `Mtu`), configured via `Configure(addresses, mtu)`.
+  - Receives `_ConnectionTracker` via `AttachConnectionTracker(ConnectionTracker&)`.
   - Implements `WinDivertRouteCallback` (`WinDivertRouteOutbound` for local/loopback/multicast/subnet bypass + conntrack output lookup, and `WinDivertRouteInbound` for destination `InterfaceIndex` resolution via `WindowsLocalAddressMonitor`) and `CreateEndpoint(executor)` (`EndpointWinDivert`).
   - `SelectOutput`: Resolves policy and attaches `Snat4` / `Snat6` using `_NatContext.Ip4Addresses[0]` / `Ip6Addresses[0]` for `EndpointRoute` (or `Discard` if the address family has no tunnel IP).
   - `SelectInput`: Returns `std::nullopt` on `_InputTable` misses so unsolicited inbound packets targeting the virtual tunnel IP are dropped without polluting conntrack.
+- **`RoutingModeForTests` (`src/application/tests/RoutingModeForTests.hpp`)**:
+  - Injects mock `Endpoint`s (`PushEndpoint`), `UdpDynMux` instances (`PushUdpDynMux`), `Filter` lists (`SetFilters`), and custom `SelectOutput`/`SelectInput` callbacks so `TestVpnClient.cpp` exercises the full `VpnClient` without OS-level TUN or WinDivert dependencies.
 
 ### Multi-Run Service Lifecycle (`Start` / `Stop`)
 
-- **Construction**: `VpnClientMultiChannel(executor, callbacks, tracker, routingMode)` initializes the persistent session registry (`_Sessions`) without requiring `tun`, `udpDynMux`, or `filters`.
+- **Construction**: `VpnClient(executor, callbacks, routingMode, vpnSplitRule)` initializes `_ConnectionTracker`, attaches it to `_RoutingMode`, and initializes the persistent session registry (`_Sessions`).
 - **`RunningContext` (`std::optional<RunningContext> _RunningContext`)**: Groups all objects whose lifecycle is bounded by a single `Start()` / `Stop()` run (`Tun`, `UdpDynMux`, `Filters`, `TunSide`, `TunPipeline`, and `ChannelCall`).
-- **`Start(tun, udpDynMux, filters)`**: Emplaces `_RunningContext` with the per-run `Endpoint` (`WinDivert` or `Tun`), `UdpDynMux`, `Filter` list, a fresh `TunSideEndpoint`, and `ChannelCall` (`Omni::Fiber::RemoteCall`), and starts `_ConnectionTracker`, `Tun`, `UdpDynMux`, `TunSide`, and `TunPipeline`. `TunnelDataPlane::Start(...)` then registers itself (`VpnSplitRule::Callback`) with `_VpnSplitRule` so `Resolve(const ConnectionTracker::ConnectionKey& key)` maps UDP connections on `_Client->GetLocalPort()` to `PolicyRule::ByPassRoute{}`.
-- **`DoGracefulStop()`**: `TunnelDataPlane::Stop()` unregisters its callback from `_VpnSplitRule` and calls `_Client->Stop()`, which stops `TunPipeline`, stops all active channels in `_Sessions` via `StopChannel(session)` (transitioning every session back to `State::kNone`), stops `TunSide`, `UdpDynMux`, `Tun`, and `_ConnectionTracker`, closes `ChannelCall`, and resets `_RunningContext`. Crucially, `_Sessions` is **not** cleared on `Stop()`, so registered `VpnClientMultiChannelSession` instances and external `std::weak_ptr<VpnClientMultiChannelSession>` (`VpnEndpoint`) handles remain valid across `Start()` / `Stop()` cycles.
+- **`Start(encryptionKey)`**: Emits `OnVpnStateChanged(Starting)`, creates `Tun`, `UdpDynMux`, and `Filters` via `_RoutingMode`, emplaces `_RunningContext`, runs `ServiceBase::Start()` (starting `_ConnectionTracker`, `Tun`, `UdpDynMux`, `TunSide`, and `TunPipeline`), registers itself (`VpnSplitRule::Callback`) with `_VpnSplitRule` so `Resolve(...)` maps UDP connections on `GetLocalPort()` to `PolicyRule::ByPassRoute{}`, and emits `OnVpnStateChanged(Running)` (or `Failed` on error).
+- **`Stop()` & `DoGracefulStop()`**: Emits `OnVpnStateChanged(Stopping)`, unregisters its callback from `_VpnSplitRule`, and calls `ServiceBase::Stop()`, which stops `TunPipeline`, stops all active sessions in `_Sessions` via `StopEndpoint(session)` (transitioning every session back to `State::kNone`), stops `TunSide`, `UdpDynMux`, `Tun`, and `_ConnectionTracker`, closes `ChannelCall`, resets `_RunningContext`, and emits `OnVpnStateChanged(Stopped)`. Crucially, `_Sessions` is **not** cleared on `Stop()`, so registered `VpnClientSession` instances and external `std::weak_ptr<VpnClientSession>` (`VpnEndpoint`) handles remain valid across `Start()` / `Stop()` cycles.
 
 ### Session Lifecycle & State Machine
 
-Sessions are represented by `VpnClientMultiChannelSession`, which manages its state via an explicit `StateMachine` (`State::kNone`, `State::kStarting`, `State::kStartInterrupted`, `State::kRunning`, `State::kStopping`):
+Sessions are represented by `VpnClientSession`, which manages its state via an explicit `StateMachine` (`State::kNone`, `State::kStarting`, `State::kStartInterrupted`, `State::kRunning`, `State::kStopping`):
 
-#### 1. Registration (`RegisterChannel`)
+#### 1. Registration (`AddEndpoint`)
 - Can be called at any time (before `Start()`, while running, or after `Stop()`).
-- Creates a new `VpnClientMultiChannelSession` in state `State::kNone` and inserts the `std::shared_ptr` into `_Sessions` (a `std::set` using `std::owner_less`).
+- Creates a new `VpnClientSession` in state `State::kNone` and inserts the `std::shared_ptr` into `_Sessions` (a `std::set` using `std::owner_less`).
 
-#### 2. Channel Start (`StartChannel`)
-- Requires `VpnClientMultiChannel` to be in `State::kRunning`.
+#### 2. Endpoint Start (`StartEndpoint`)
+- Requires `VpnClient` to be in `State::kRunning`.
 - Transitions session state `kNone` -> `kStarting` via `ActionStart` and notifies `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Starting`).
 - Creates a `UdpDynMux::Channel` targeting the remote endpoint. If channel creation fails, `OnEndpointStateChanged` (`Failed`) is emitted.
 
@@ -134,10 +144,10 @@ Sessions are represented by `VpnClientMultiChannelSession`, which manages its st
 #### 4. Unexpected Disconnect (`OnChannelClosed` when `kRunning`)
 - If the network channel drops while in `kRunning`, `OnChannelClosed` tears down the pipeline and transitions state back to `kStarting` via `ActionStopped`, notifying `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Starting`) to trigger auto-reconnection.
 
-#### 5. Stop & Unregister (`StopChannel` / `UnregisterChannel`)
-- `StopChannel` transitions state `kRunning` -> `kStopping` via `ActionStop` (or `kStarting` -> `kStartInterrupted` -> `kNone`), notifying `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Stopping`).
+#### 5. Stop & Unregister (`StopEndpoint` / `RemoveEndpoint`)
+- `StopEndpoint` transitions state `kRunning` -> `kStopping` via `ActionStop` (or `kStarting` -> `kStartInterrupted` -> `kNone`), notifying `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Stopping`).
 - Erases the channel from `UdpDynMux`, triggering `OnChannelClosed` which transitions `kStopping` -> `kNone` via `ActionStopped` and notifies `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Stopped`).
-- `UnregisterChannel` requires state `kNone` and erases the session from `_Sessions` (can be called before `Start()`, while running after `StopChannel`, or after `Stop()`).
+- `RemoveEndpoint` requires state `kNone` and erases the session from `_Sessions` (can be called before `Start()`, while running after `StopEndpoint`, or after `Stop()`).
 
 ### Input & Output Packet Routing (`TunSideEndpoint`)
 - **Output Path (`TunSideEndpoint::Write`)**: Looks up outgoing packets in `ConnectionTracker::LookupAndUpdate<ConnectionDirectionOutput>` using a stack-allocated `RoutingMode::OutputSelector(_RoutingMode)`. On failure or drop, the packet is dropped; on success, it is routed via the returned `Mark` (`RouteVia`, `Bypass`, `Discard`, etc.).

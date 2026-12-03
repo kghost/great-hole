@@ -1,17 +1,17 @@
-#include "VpnClientMultiChannel.hpp"
+#include "VpnClient.hpp"
 
-#include <algorithm>
-#include <array>
+#include <cassert>
 #include <format>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <boost/asio.hpp>
 #include <boost/asio/any_io_executor.hpp>
+#include <boost/log/trivial.hpp>
 
 #include "Cancel.hpp"
 #include "ConnectionTracker.hpp"
@@ -31,7 +31,61 @@
 
 namespace gh {
 
-auto VpnClientMultiChannel::Mark::GetDescription() const -> std::string {
+namespace {
+
+using TunnelState = Interface::TunnelState;
+
+auto ToFlowConnection(const ConnectionTracker::ConnectionKey& key) -> Interface::FlowConnection {
+  return std::visit(Overload{
+                        [](const ConnectionTracker::Ip4TcpKey& k) -> Interface::FlowConnection {
+                          return {.Protocol = "TCPv4",
+                                  .LocalAddress = k.LocalAddress.to_string(),
+                                  .RemoteAddress = k.RemoteAddress.to_string(),
+                                  .LocalPort = k.LocalPort,
+                                  .RemotePort = k.RemotePort};
+                        },
+                        [](const ConnectionTracker::Ip6TcpKey& k) -> Interface::FlowConnection {
+                          return {.Protocol = "TCPv6",
+                                  .LocalAddress = k.LocalAddress.to_string(),
+                                  .RemoteAddress = k.RemoteAddress.to_string(),
+                                  .LocalPort = k.LocalPort,
+                                  .RemotePort = k.RemotePort};
+                        },
+                        [](const ConnectionTracker::Ip4UdpKey& k) -> Interface::FlowConnection {
+                          return {.Protocol = "UDPv4",
+                                  .LocalAddress = k.LocalAddress.to_string(),
+                                  .RemoteAddress = k.RemoteAddress.to_string(),
+                                  .LocalPort = k.LocalPort,
+                                  .RemotePort = k.RemotePort};
+                        },
+                        [](const ConnectionTracker::Ip6UdpKey& k) -> Interface::FlowConnection {
+                          return {.Protocol = "UDPv6",
+                                  .LocalAddress = k.LocalAddress.to_string(),
+                                  .RemoteAddress = k.RemoteAddress.to_string(),
+                                  .LocalPort = k.LocalPort,
+                                  .RemotePort = k.RemotePort};
+                        },
+                        [](const ConnectionTracker::IcmpKey& k) -> Interface::FlowConnection {
+                          return {.Protocol = "ICMPv4",
+                                  .LocalAddress = k.LocalAddress.to_string(),
+                                  .RemoteAddress = k.RemoteAddress.to_string(),
+                                  .LocalPort = k.Id,
+                                  .RemotePort = 0};
+                        },
+                        [](const ConnectionTracker::Icmp6Key& k) -> Interface::FlowConnection {
+                          return {.Protocol = "ICMPv6",
+                                  .LocalAddress = k.LocalAddress.to_string(),
+                                  .RemoteAddress = k.RemoteAddress.to_string(),
+                                  .LocalPort = k.Id,
+                                  .RemotePort = 0};
+                        },
+                    },
+                    key);
+}
+
+} // namespace
+
+auto VpnClient::Mark::GetDescription() const -> std::string {
   return std::visit(Overload{[](const ToBeSelected&) -> std::string { return "ToBeSelected"; },
                              [](const Bypass&) -> std::string { return "Bypass"; },
                              [](const Discard&) -> std::string { return "Discard"; },
@@ -44,21 +98,21 @@ auto VpnClientMultiChannel::Mark::GetDescription() const -> std::string {
                     _Value);
 }
 
-auto VpnClientMultiChannel::Mark::Validate() const -> bool {
+auto VpnClient::Mark::Validate() const -> bool {
   return std::visit(Overload{[](const ToBeSelected&) -> bool { return false; },
                              [](const Bypass&) -> bool { return true; }, [](const Discard&) -> bool { return true; },
                              [](const RouteVia& via) -> bool {
                                if (auto endpoint = via.Endpoint.lock()) {
-                                 return endpoint->State.IsState<VpnClientMultiChannelSession::State::kRunning>();
+                                 return endpoint->State.IsState<VpnClientSession::State::kRunning>();
                                }
                                return false;
                              }},
                     _Value);
 }
 
-class VpnClientMultiChannel::ChannelSideEndpoint : public Endpoint {
+class VpnClient::ChannelSideEndpoint : public Endpoint {
 public:
-  ChannelSideEndpoint(VpnClientMultiChannel& parent, std::shared_ptr<VpnClientMultiChannelSession> session)
+  ChannelSideEndpoint(VpnClient& parent, std::shared_ptr<VpnClientSession> session)
       : _Parent(parent), _Session(std::move(session)) {}
   ~ChannelSideEndpoint() override = default;
 
@@ -67,8 +121,8 @@ public:
   ChannelSideEndpoint(ChannelSideEndpoint&&) = delete;
   auto operator=(ChannelSideEndpoint&&) -> ChannelSideEndpoint& = delete;
 
-  auto GetName() const -> std::string override {
-    return std::format("VpnClientMultiChannel:ChannelSide:[{}]", _Session->address);
+  [[nodiscard]] auto GetName() const -> std::string override {
+    return std::format("VpnClient:ChannelSide:[{}]", _Session->address);
   }
 
   auto Read(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> override {
@@ -109,19 +163,19 @@ protected:
   }
 
 private:
-  VpnClientMultiChannel& _Parent;
-  std::shared_ptr<VpnClientMultiChannelSession> _Session;
+  VpnClient& _Parent;
+  std::shared_ptr<VpnClientSession> _Session;
   Omni::Fiber::Pipe<Packet> _Pipe;
 };
 
-class VpnClientMultiChannel::TunSideEndpoint : public Endpoint {
+class VpnClient::TunSideEndpoint : public Endpoint {
 public:
   struct QueueEntry {
     Packet PacketData;
-    std::weak_ptr<VpnClientMultiChannelSession> PacketSession;
+    std::weak_ptr<VpnClientSession> PacketSession;
   };
 
-  explicit TunSideEndpoint(VpnClientMultiChannel& parent, ConnectionTracker& tracker, RoutingMode& routingMode)
+  explicit TunSideEndpoint(VpnClient& parent, ConnectionTracker& tracker, RoutingMode& routingMode)
       : _Parent(parent), _ConnectionTracker(tracker), _RoutingMode(routingMode) {}
   ~TunSideEndpoint() override = default;
 
@@ -130,13 +184,14 @@ public:
   TunSideEndpoint(TunSideEndpoint&&) = delete;
   auto operator=(TunSideEndpoint&&) -> TunSideEndpoint& = delete;
 
-  auto GetName() const -> std::string override {
-    return std::format("VpnClientMultiChannel:TunSide:{}", _Parent.GetName());
+  [[nodiscard]] auto GetName() const -> std::string override {
+    return std::format("VpnClient:TunSide:{}", _Parent.GetName());
   }
 
-  auto PushIncoming(Packet packet, std::weak_ptr<VpnClientMultiChannelSession> session)
+  auto PushIncoming(Packet packet, std::weak_ptr<VpnClientSession> session)
       -> Omni::Fiber::Coroutine<std::expected<void, Omni::Fiber::PipeClosed>> {
-    co_return co_await _Pipe.GetProducer().Put(QueueEntry{.PacketData = std::move(packet), .PacketSession = session});
+    co_return co_await _Pipe.GetProducer().Put(
+        QueueEntry{.PacketData = std::move(packet), .PacketSession = std::move(session)});
   }
 
   auto Read(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> override {
@@ -215,7 +270,7 @@ protected:
   }
 
 private:
-  VpnClientMultiChannel& _Parent;
+  VpnClient& _Parent;
   ConnectionTracker& _ConnectionTracker;
   RoutingMode& _RoutingMode;
   Omni::Fiber::Pipe<QueueEntry> _Pipe;
@@ -238,10 +293,10 @@ private:
             [&](const Mark::RouteVia& via) -> Omni::Fiber::Coroutine<ErrorCode> {
               if (auto endpoint = via.Endpoint.lock()) {
                 co_await endpoint->State.Action(Overload{
-                    [&](C<VpnClientMultiChannelSession::State::kNone>, auto& /*data*/) -> void {
+                    [&](C<VpnClientSession::State::kNone>, auto& /*data*/) -> void {
                       BOOST_LOG_TRIVIAL(info) << GetName() << " RouteByMark: Session is not started, dropping packet";
                     },
-                    [&](C<VpnClientMultiChannelSession::State::kRunning>, auto& data) -> Omni::Fiber::Coroutine<void> {
+                    [&](C<VpnClientSession::State::kRunning>, auto& data) -> Omni::Fiber::Coroutine<void> {
                       auto result = co_await data.ChannelSide->PushOutgoing(std::move(packet));
                       if (!result.has_value()) {
                         BOOST_LOG_TRIVIAL(info) << GetName() << " RouteByMark: ChannelSide is closed";
@@ -258,8 +313,7 @@ private:
   }
 };
 
-auto VpnClientMultiChannel::ChannelSideEndpoint::Write(Packet& packet, Cancel& cancel)
-    -> Omni::Fiber::Coroutine<ErrorCode> {
+auto VpnClient::ChannelSideEndpoint::Write(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> {
   if (cancel.IsTriggered()) {
     co_return Error(AppErrorCategory::kOperationAborted);
   }
@@ -271,38 +325,94 @@ auto VpnClientMultiChannel::ChannelSideEndpoint::Write(Packet& packet, Cancel& c
   co_return ErrorCode{};
 }
 
-VpnClientMultiChannel::RunningContext::RunningContext(VpnClientMultiChannel& parent, std::shared_ptr<Endpoint> tun,
-                                                      std::shared_ptr<gh::UdpDynMux> udpDynMux,
-                                                      std::vector<std::shared_ptr<Filter>> filters)
+VpnClient::RunningContext::RunningContext(VpnClient& parent, std::shared_ptr<Endpoint> tun,
+                                          std::shared_ptr<gh::UdpDynMux> udpDynMux,
+                                          std::vector<std::shared_ptr<Filter>> filters)
     : Tun(std::move(tun)), UdpDynMux(std::move(udpDynMux)), Filters(std::move(filters)),
-      TunSide(std::make_shared<TunSideEndpoint>(parent, *parent._ConnectionTracker, parent._RoutingMode)) {
+      TunSide(std::make_shared<TunSideEndpoint>(parent, *parent._ConnectionTracker, *parent._RoutingMode)) {
   UdpDynMux->SetChannelNotification(parent);
 }
 
-VpnClientMultiChannel::VpnClientMultiChannel(boost::asio::any_io_executor executor,
-                                             Interface::DataPlaneCallbacks& callbacks,
-                                             std::shared_ptr<ConnectionTracker> tracker, RoutingMode& routingMode)
-    : _Executor(std::move(executor)), _Callbacks(callbacks), _ConnectionTracker(std::move(tracker)),
-      _RoutingMode(routingMode) {}
+VpnClient::VpnClient(boost::asio::any_io_executor executor, Interface::DataPlaneCallbacks& callbacks,
+                     std::unique_ptr<RoutingMode> routingMode, std::weak_ptr<VpnSplitRule> vpnSplitRule)
+    : _Executor(std::move(executor)), _Callbacks(callbacks),
+      _ConnectionTracker(std::make_shared<ConnectionTracker>(_Executor)), _RoutingMode(std::move(routingMode)),
+      _VpnSplitRule(std::move(vpnSplitRule)) {
+  assert(_RoutingMode);
+  _RoutingMode->AttachConnectionTracker(*_ConnectionTracker);
+}
 
-VpnClientMultiChannel::~VpnClientMultiChannel() {
+VpnClient::~VpnClient() {
+  assert(!_RunningContext.has_value());
   for (const auto& session : _Sessions) {
-    assert(session->State.IsState<VpnClientMultiChannelSession::State::kNone>());
+    assert(session->State.IsState<VpnClientSession::State::kNone>());
+  }
+  if (auto splitRule = _VpnSplitRule.lock()) {
+    splitRule->RemoveCallback(*this);
   }
 }
 
-auto VpnClientMultiChannel::GetName() const -> std::string {
-  return std::format("VpnClientMultiChannel:[{}]", _RunningContext ? _RunningContext->UdpDynMux->GetName() : "stopped");
+auto VpnClient::GetName() const -> std::string {
+  return std::format("VpnClient:[{}]", _RunningContext ? _RunningContext->UdpDynMux->GetName() : "stopped");
 }
 
-auto VpnClientMultiChannel::Start(std::shared_ptr<Endpoint> tun, std::shared_ptr<UdpDynMux> udpDynMux,
-                                  std::vector<std::shared_ptr<Filter>> filters) -> Omni::Fiber::Coroutine<ErrorCode> {
+auto VpnClient::Start() -> Omni::Fiber::Coroutine<ErrorCode> { co_return co_await Start(std::vector<char>{}); }
+
+auto VpnClient::Start(std::vector<char> encryptionKey) -> Omni::Fiber::Coroutine<ErrorCode> {
+  if (_State == State::kRunning) {
+    co_return ErrorCode{};
+  }
+  _Callbacks.OnVpnStateChanged(TunnelState::Starting, "VPN starting");
+
+  auto tun = _RoutingMode->CreateEndpoint(_Executor);
+  if (!tun) {
+    auto err = Error(AppErrorCategory::kOperationAborted);
+    BOOST_LOG_TRIVIAL(error) << "Failed to create TUN endpoint";
+    _Callbacks.OnVpnStateChanged(TunnelState::Failed, err.message());
+    co_return err;
+  }
+
+  auto udpDynMux = _RoutingMode->CreateUdpDynMux(_Executor);
+  auto filters = _RoutingMode->CreateFilters(std::move(encryptionKey));
+
   assert(!_RunningContext.has_value());
   _RunningContext.emplace(*this, std::move(tun), std::move(udpDynMux), std::move(filters));
-  co_return co_await ServiceBase::Start();
+
+  auto err = co_await ServiceBase::Start();
+  if (err) {
+    BOOST_LOG_TRIVIAL(error) << "Failed to start VpnClient: " << err.message();
+    _Callbacks.OnVpnStateChanged(TunnelState::Failed, err.message());
+    co_return err;
+  }
+
+  if (auto splitRule = _VpnSplitRule.lock()) {
+    splitRule->AddCallback(*this);
+  }
+
+  _Callbacks.OnVpnStateChanged(TunnelState::Running, "VPN tunnel established");
+  co_return ErrorCode{};
 }
 
-auto VpnClientMultiChannel::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
+auto VpnClient::Stop() -> Omni::Fiber::Coroutine<ErrorCode> {
+  if (_State != State::kRunning) {
+    co_return ErrorCode{};
+  }
+  _Callbacks.OnVpnStateChanged(TunnelState::Stopping, "VPN stopping");
+
+  if (auto splitRule = _VpnSplitRule.lock()) {
+    splitRule->RemoveCallback(*this);
+  }
+
+  auto err = co_await ServiceBase::Stop();
+  if (err) {
+    co_return err;
+  }
+
+  _Callbacks.OnVpnStateChanged(TunnelState::Stopped, "VPN tunnel stopped");
+  co_return ErrorCode{};
+}
+
+auto VpnClient::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
   assert(_RunningContext.has_value());
 
   auto err = co_await _ConnectionTracker->Start();
@@ -355,7 +465,7 @@ auto VpnClientMultiChannel::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
   co_return ErrorCode{};
 }
 
-auto VpnClientMultiChannel::DoWork() -> Omni::Fiber::Coroutine<void> {
+auto VpnClient::DoWork() -> Omni::Fiber::Coroutine<void> {
   BOOST_LOG_TRIVIAL(info) << GetName() << " run loop started";
 
   bool stopped = false;
@@ -374,7 +484,7 @@ auto VpnClientMultiChannel::DoWork() -> Omni::Fiber::Coroutine<void> {
   BOOST_LOG_TRIVIAL(info) << GetName() << " run loop finished";
 }
 
-auto VpnClientMultiChannel::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
+auto VpnClient::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
   auto name = GetName();
   BOOST_LOG_TRIVIAL(info) << name << " stopping";
 
@@ -385,7 +495,7 @@ auto VpnClientMultiChannel::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode
   }
 
   for (const auto& session : _Sessions) {
-    co_await StopChannel(session);
+    co_await StopEndpoint(session);
   }
   co_await _RunningContext->TunSide->Stop();
   co_await _RunningContext->UdpDynMux->Stop();
@@ -398,8 +508,21 @@ auto VpnClientMultiChannel::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode
   co_return ErrorCode{};
 }
 
-auto VpnClientMultiChannel::StartChannel(const std::weak_ptr<VpnClientMultiChannelSession>& weak)
-    -> Omni::Fiber::Coroutine<void> {
+auto VpnClient::AddEndpoint(const UdpDynMux::PskType& psk, const std::string& address)
+    -> std::weak_ptr<VpnClientSession> {
+  auto session = std::make_shared<VpnClientSession>(psk, address);
+  _Sessions.insert(session);
+  return session;
+}
+
+void VpnClient::RemoveEndpoint(const std::weak_ptr<VpnClientSession>& weak) {
+  if (auto session = weak.lock(); session) {
+    assert(session->State.IsState<VpnClientSession::State::kNone>());
+    _Sessions.erase(session);
+  }
+}
+
+auto VpnClient::StartEndpoint(const std::weak_ptr<VpnClientSession>& weak) -> Omni::Fiber::Coroutine<void> {
   if (_State != State::kRunning) {
     co_return;
   }
@@ -407,15 +530,15 @@ auto VpnClientMultiChannel::StartChannel(const std::weak_ptr<VpnClientMultiChann
   assert(session);
 
   co_await session->State.Action(Overload{
-      [&](C<VpnClientMultiChannelSession::State::kNone>, auto& /*data*/) ->
-      typename decltype(session->State)::CoroutineActionResult<VpnClientMultiChannelSession::State::kNone> {
-        _Callbacks.OnEndpointStateChanged(session, Interface::TunnelState::Starting, "");
+      [&](C<VpnClientSession::State::kNone>, auto& /*data*/) ->
+      typename decltype(session->State)::CoroutineActionResult<VpnClientSession::State::kNone> {
+        _Callbacks.OnEndpointStateChanged(session, TunnelState::Starting, "");
         auto channel = co_await _RunningContext->UdpDynMux->CreateChannel(
             session->psk, *session, FindResolverEndpoint(session->address, *_RunningContext->UdpDynMux));
         if (channel) {
-          co_return VpnClientMultiChannelSession::ActionStart{.Channel = std::move(channel)};
+          co_return VpnClientSession::ActionStart{.Channel = std::move(channel)};
         } else {
-          _Callbacks.OnEndpointStateChanged(session, Interface::TunnelState::Failed, "Failed to create channel");
+          _Callbacks.OnEndpointStateChanged(session, TunnelState::Failed, "Failed to create channel");
           co_return std::monostate{};
         }
       },
@@ -424,24 +547,22 @@ auto VpnClientMultiChannel::StartChannel(const std::weak_ptr<VpnClientMultiChann
   co_return;
 }
 
-auto VpnClientMultiChannel::StopChannel(const std::weak_ptr<VpnClientMultiChannelSession>& weak)
-    -> Omni::Fiber::Coroutine<void> {
+auto VpnClient::StopEndpoint(const std::weak_ptr<VpnClientSession>& weak) -> Omni::Fiber::Coroutine<void> {
   auto session = weak.lock();
   assert(session);
 
   bool needStop = false;
 
   co_await session->State.Action(Overload{
-      [&](C<VpnClientMultiChannelSession::State::kStarting>,
-          auto& data) -> VpnClientMultiChannelSession::ActionStartInterrupted {
+      [&](C<VpnClientSession::State::kStarting>, auto& data) -> VpnClientSession::ActionStartInterrupted {
         needStop = true;
-        return VpnClientMultiChannelSession::ActionStartInterrupted{
+        return VpnClientSession::ActionStartInterrupted{
             .Channel = std::move(data.Channel),
         };
       },
-      [&](C<VpnClientMultiChannelSession::State::kRunning>, auto& data) -> VpnClientMultiChannelSession::ActionStop {
+      [&](C<VpnClientSession::State::kRunning>, auto& data) -> VpnClientSession::ActionStop {
         needStop = true;
-        return VpnClientMultiChannelSession::ActionStop{
+        return VpnClientSession::ActionStop{
             .Channel = std::move(data.Channel),
             .ChannelSide = std::move(data.ChannelSide),
             .SessionPipeline = std::move(data.SessionPipeline),
@@ -450,14 +571,14 @@ auto VpnClientMultiChannel::StopChannel(const std::weak_ptr<VpnClientMultiChanne
   });
 
   if (needStop) {
-    _Callbacks.OnEndpointStateChanged(session, Interface::TunnelState::Stopping, "");
+    _Callbacks.OnEndpointStateChanged(session, TunnelState::Stopping, "");
     // Because RemoveChannel calls OnChannelClosed callback, which modifies state, we can not call it inside state
     // action, otherwise it will deadlock. Instead we do it here.
-    if (session->State.IsState<VpnClientMultiChannelSession::State::kStopping>()) {
-      auto& data = session->State.GetData<VpnClientMultiChannelSession::State::kStopping>();
+    if (session->State.IsState<VpnClientSession::State::kStopping>()) {
+      auto& data = session->State.GetData<VpnClientSession::State::kStopping>();
       co_await _RunningContext->UdpDynMux->RemoveChannel(data.Channel);
-    } else if (session->State.IsState<VpnClientMultiChannelSession::State::kStartInterrupted>()) {
-      auto& data = session->State.GetData<VpnClientMultiChannelSession::State::kStartInterrupted>();
+    } else if (session->State.IsState<VpnClientSession::State::kStartInterrupted>()) {
+      auto& data = session->State.GetData<VpnClientSession::State::kStartInterrupted>();
       co_await _RunningContext->UdpDynMux->RemoveChannel(data.Channel);
     } else {
       assert(false);
@@ -465,45 +586,31 @@ auto VpnClientMultiChannel::StopChannel(const std::weak_ptr<VpnClientMultiChanne
   }
 
   co_await session->State.Action(Overload{
-      [&](C<VpnClientMultiChannelSession::State::kStartInterrupted>, auto& /*data*/)
-          -> VpnClientMultiChannelSession::ActionClosed { return VpnClientMultiChannelSession::ActionClosed{}; },
+      [&](C<VpnClientSession::State::kStartInterrupted>, auto& /*data*/) -> VpnClientSession::ActionClosed {
+        return VpnClientSession::ActionClosed{};
+      },
   });
 
-  assert(session->State.IsState<VpnClientMultiChannelSession::State::kNone>());
+  assert(session->State.IsState<VpnClientSession::State::kNone>());
   co_return;
 }
 
-auto VpnClientMultiChannel::RegisterChannel(const UdpDynMux::PskType& psk, const std::string& address)
-    -> std::weak_ptr<VpnClientMultiChannelSession> {
-  auto session = std::make_shared<VpnClientMultiChannelSession>(psk, address);
-  _Sessions.insert(session);
-  return session;
-}
-
-void VpnClientMultiChannel::UnregisterChannel(const std::weak_ptr<VpnClientMultiChannelSession>& weak) {
-  if (auto session = weak.lock(); session) {
-    assert(session->State.IsState<VpnClientMultiChannelSession::State::kNone>());
-    _Sessions.erase(session);
-  }
-}
-
-auto VpnClientMultiChannel::OnChannelEstablished(UdpDynMux::ChannelNotificationTarget& target)
-    -> Omni::Fiber::Coroutine<void> {
-  auto session = dynamic_cast<VpnClientMultiChannelSession&>(target).shared_from_this();
+auto VpnClient::OnChannelEstablished(UdpDynMux::ChannelNotificationTarget& target) -> Omni::Fiber::Coroutine<void> {
+  auto session = dynamic_cast<VpnClientSession&>(target).shared_from_this();
   BOOST_LOG_TRIVIAL(info) << GetName() << ": on channel established: " << session->GetDescription();
   if (_State != State::kRunning) {
     co_return;
   }
 
   co_await session->State.Action(Overload{
-      [&](C<VpnClientMultiChannelSession::State::kStarting>, auto& data) ->
-      typename decltype(session->State)::CoroutineActionResult<VpnClientMultiChannelSession::State::kStarting> {
+      [&](C<VpnClientSession::State::kStarting>, auto& data) ->
+      typename decltype(session->State)::CoroutineActionResult<VpnClientSession::State::kStarting> {
         auto channelSide = std::make_shared<ChannelSideEndpoint>(*this, session);
         auto errChannel = co_await channelSide->Start();
         if (errChannel) {
           BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to start channel side for " << data.Channel->GetName();
           co_await channelSide->Stop();
-          _Callbacks.OnEndpointStateChanged(session, Interface::TunnelState::Failed,
+          _Callbacks.OnEndpointStateChanged(session, TunnelState::Failed,
                                             "Failed to start channel side: " + errChannel.message());
           co_return std::monostate{};
         }
@@ -513,48 +620,51 @@ auto VpnClientMultiChannel::OnChannelEstablished(UdpDynMux::ChannelNotificationT
         if (err) {
           BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to start channel pipeline for " << data.Channel->GetName();
           co_await sessionPipeline->Stop();
-          _Callbacks.OnEndpointStateChanged(session, Interface::TunnelState::Failed,
+          _Callbacks.OnEndpointStateChanged(session, TunnelState::Failed,
                                             "Failed to start channel pipeline: " + err.message());
           co_return std::monostate{};
         }
-        _Callbacks.OnEndpointStateChanged(session, Interface::TunnelState::Running, "");
-        co_return VpnClientMultiChannelSession::ActionStarted{
+        _Callbacks.OnEndpointStateChanged(session, TunnelState::Running, "");
+        co_return VpnClientSession::ActionStarted{
             .Channel = data.Channel, .ChannelSide = channelSide, .SessionPipeline = sessionPipeline};
       },
   });
 }
 
-auto VpnClientMultiChannel::OnChannelClosed(UdpDynMux::ChannelNotificationTarget& target)
-    -> Omni::Fiber::Coroutine<void> {
-  auto session = dynamic_cast<VpnClientMultiChannelSession&>(target).shared_from_this();
+auto VpnClient::OnChannelClosed(UdpDynMux::ChannelNotificationTarget& target) -> Omni::Fiber::Coroutine<void> {
+  auto session = dynamic_cast<VpnClientSession&>(target).shared_from_this();
   BOOST_LOG_TRIVIAL(info) << GetName() << ": on channel closed: " << session->GetDescription();
   if (_State != State::kRunning && _State != State::kStopping) {
     co_return;
   }
 
   co_await session->State.Action(Overload{
-      [&](C<VpnClientMultiChannelSession::State::kRunning>,
-          auto& data) -> Omni::Fiber::Coroutine<VpnClientMultiChannelSession::ActionStopped> {
+      [&](C<VpnClientSession::State::kRunning>, auto& data) -> Omni::Fiber::Coroutine<VpnClientSession::ActionStopped> {
         co_await data.SessionPipeline->Stop();
         session->AccumulatedStats += data.SessionPipeline->GetTrafficStats();
         co_await data.ChannelSide->Stop();
-        _Callbacks.OnEndpointStateChanged(session, Interface::TunnelState::Starting, "");
-        co_return VpnClientMultiChannelSession::ActionStopped{.Channel = data.Channel};
+        _Callbacks.OnEndpointStateChanged(session, TunnelState::Starting, "");
+        co_return VpnClientSession::ActionStopped{.Channel = data.Channel};
       },
-      [&](C<VpnClientMultiChannelSession::State::kStopping>,
-          auto& data) -> Omni::Fiber::Coroutine<VpnClientMultiChannelSession::ActionStopped> {
+      [&](C<VpnClientSession::State::kStopping>,
+          auto& data) -> Omni::Fiber::Coroutine<VpnClientSession::ActionStopped> {
         co_await data.SessionPipeline->Stop();
         session->AccumulatedStats += data.SessionPipeline->GetTrafficStats();
         co_await data.ChannelSide->Stop();
-        _Callbacks.OnEndpointStateChanged(session, Interface::TunnelState::Stopped, "");
-        co_return VpnClientMultiChannelSession::ActionStopped{.Channel = data.Channel};
+        _Callbacks.OnEndpointStateChanged(session, TunnelState::Stopped, "");
+        co_return VpnClientSession::ActionStopped{.Channel = data.Channel};
       },
   });
 }
 
-auto VpnClientMultiChannel::MigrateTun(std::shared_ptr<Endpoint> newTun) -> Omni::Fiber::Coroutine<ErrorCode> {
+auto VpnClient::MigrateTun() -> Omni::Fiber::Coroutine<ErrorCode> {
   if (!_RunningContext.has_value()) {
     BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to migrate TUN endpoint: _RunningContext not active";
+    co_return Error(AppErrorCategory::kOperationAborted);
+  }
+  auto newTun = _RoutingMode->CreateEndpoint(_Executor);
+  if (!newTun) {
+    BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to create new TUN endpoint during migration";
     co_return Error(AppErrorCategory::kOperationAborted);
   }
   auto err = co_await _RunningContext->ChannelCall.Call([this, newTun]() -> Omni::Fiber::Coroutine<ErrorCode> {
@@ -599,33 +709,71 @@ auto VpnClientMultiChannel::MigrateTun(std::shared_ptr<Endpoint> newTun) -> Omni
   }
 }
 
-auto VpnClientMultiChannel::GetStats(const std::weak_ptr<VpnClientMultiChannelSession>& weak)
+auto VpnClient::Resolve(const ConnectionTracker::ConnectionKey& key) const
+    -> std::optional<Interface::PolicyRule::RoutingAction> {
+  auto tunnelPort = GetLocalPort();
+  if (!tunnelPort.has_value()) {
+    return std::nullopt;
+  }
+  return std::visit(
+      Overload{
+          [&](const ConnectionTracker::Ip4UdpKey& udpKey) -> std::optional<Interface::PolicyRule::RoutingAction> {
+            if (udpKey.LocalPort == tunnelPort.value()) {
+              return Interface::PolicyRule::ByPassRoute{};
+            }
+            return std::nullopt;
+          },
+          [&](const ConnectionTracker::Ip6UdpKey& udpKey) -> std::optional<Interface::PolicyRule::RoutingAction> {
+            if (udpKey.LocalPort == tunnelPort.value()) {
+              return Interface::PolicyRule::ByPassRoute{};
+            }
+            return std::nullopt;
+          },
+          [](const auto&) -> std::optional<Interface::PolicyRule::RoutingAction> { return std::nullopt; },
+      },
+      key);
+}
+
+auto VpnClient::GetConnections() const -> std::vector<Interface::TrackedConnectionInfo> {
+  if (!_ConnectionTracker) {
+    return {};
+  }
+  auto entries = _ConnectionTracker->GetConnections();
+  std::vector<Interface::TrackedConnectionInfo> result;
+  result.reserve(entries.size());
+  for (const auto& entry : entries) {
+    result.push_back({.Connection = ToFlowConnection(entry.Key), .Mark = entry.Mark});
+  }
+  return result;
+}
+
+auto VpnClient::GetTrafficStats(const std::weak_ptr<VpnClientSession>& weak)
     -> std::optional<Interface::VpnTrafficStats> {
   if (auto session = weak.lock(); session) {
-    Interface::TunnelState state = Interface::TunnelState::Stopped;
+    TunnelState state = TunnelState::Stopped;
     switch (session->State.GetState()) {
-    case VpnClientMultiChannelSession::State::kNone:
-      state = Interface::TunnelState::Stopped;
+    case VpnClientSession::State::kNone:
+      state = TunnelState::Stopped;
       break;
-    case VpnClientMultiChannelSession::State::kStarting:
-      state = Interface::TunnelState::Starting;
+    case VpnClientSession::State::kStarting:
+      state = TunnelState::Starting;
       break;
-    case VpnClientMultiChannelSession::State::kStartInterrupted:
-      state = Interface::TunnelState::Stopping;
+    case VpnClientSession::State::kStartInterrupted:
+      state = TunnelState::Stopping;
       break;
-    case VpnClientMultiChannelSession::State::kRunning:
-      state = Interface::TunnelState::Running;
+    case VpnClientSession::State::kRunning:
+      state = TunnelState::Running;
       break;
-    case VpnClientMultiChannelSession::State::kStopping:
-      state = Interface::TunnelState::Stopping;
+    case VpnClientSession::State::kStopping:
+      state = TunnelState::Stopping;
       break;
     }
-    if (session->State.IsState<VpnClientMultiChannelSession::State::kRunning>()) {
-      auto& data = session->State.GetData<VpnClientMultiChannelSession::State::kRunning>();
+    if (session->State.IsState<VpnClientSession::State::kRunning>()) {
+      auto& data = session->State.GetData<VpnClientSession::State::kRunning>();
       return Interface::VpnTrafficStats{session->AccumulatedStats + data.SessionPipeline->GetTrafficStats(), state,
                                         data.Channel->GetRoundTripTime().count()};
-    } else if (session->State.IsState<VpnClientMultiChannelSession::State::kStopping>()) {
-      auto& data = session->State.GetData<VpnClientMultiChannelSession::State::kStopping>();
+    } else if (session->State.IsState<VpnClientSession::State::kStopping>()) {
+      auto& data = session->State.GetData<VpnClientSession::State::kStopping>();
       return Interface::VpnTrafficStats{session->AccumulatedStats + data.SessionPipeline->GetTrafficStats(), state,
                                         data.Channel->GetRoundTripTime().count()};
     }

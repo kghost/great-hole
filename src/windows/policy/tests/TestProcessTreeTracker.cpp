@@ -12,7 +12,7 @@
 #include "PolicyRegistry.hpp"
 #include "Process.hpp"
 #include "ProcessTreeTracker.hpp"
-#include "VpnClientMultiChannel.hpp"
+#include "VpnClient.hpp"
 
 using namespace gh;
 using namespace gh::policy;
@@ -55,7 +55,7 @@ protected:
 TEST_F(TestProcessTreeTracker, ProcessTreeInheritance) {
   PolicyRegistry& reg = registry;
 
-  auto session99 = std::make_shared<VpnClientMultiChannelSession>(UdpDynMux::PskType{}, "dummy");
+  auto session99 = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "dummy");
   PolicyRule subtreeRule{.Action = PolicyRule::EndpointRoute{session99}, .Scope = PolicyScope::ProcessSubtree};
   reg.AddPathRule("C:\\VSCode\\code.exe", subtreeRule);
 
@@ -96,7 +96,7 @@ TEST_F(TestProcessTreeTracker, ProcessTreeSingleProcessScopeNoInheritance) {
 TEST_F(TestProcessTreeTracker, SubtreeParentExitedButNewDescendantSpawns) {
   PolicyRegistry& reg = registry;
 
-  auto session42 = std::make_shared<VpnClientMultiChannelSession>(UdpDynMux::PskType{}, "dummy");
+  auto session42 = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "dummy");
   PolicyRule subtreeRule{.Action = PolicyRule::EndpointRoute{session42}, .Scope = PolicyScope::ProcessSubtree};
   reg.AddPathRule("C:\\App\\parent.exe", subtreeRule);
 
@@ -131,7 +131,7 @@ TEST_F(TestProcessTreeTracker, ProcessTreePolicyCascading) {
   EXPECT_FALSE(HasPolicy(1002));
 
   // 2. Register subtree policy on parent A
-  auto session88 = std::make_shared<VpnClientMultiChannelSession>(UdpDynMux::PskType{}, "dummy");
+  auto session88 = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "dummy");
   PolicyRule subtreeRule{.Action = PolicyRule::EndpointRoute{session88}, .Scope = PolicyScope::ProcessSubtree};
   tracker.RegisterProcessPolicy(p1000.ProcessSequence, subtreeRule);
   RunPending();
@@ -158,7 +158,7 @@ TEST_F(TestProcessTreeTracker, ExposeProcessTree) {
   const auto& node6000 = tracker.AddProcess(6000, 0, 6000, "C:\\App\\grandparent.exe");
   const auto& node6001 = tracker.AddProcess(6001, 6000, 6001, "C:\\App\\parent.exe");
 
-  auto session = std::make_shared<VpnClientMultiChannelSession>(UdpDynMux::PskType{}, "dummy");
+  auto session = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "dummy");
   PolicyRule rule{.Action = PolicyRule::EndpointRoute{session}, .Scope = PolicyScope::ProcessSubtree};
   tracker.RegisterProcessPolicy(node6000.ProcessSequence, rule);
 
@@ -288,7 +288,7 @@ TEST_F(TestProcessTreeTracker, ApplyPathRuleUpdatesExistingProcessesSubtree) {
   EXPECT_FALSE(HasPolicy(1000));
   EXPECT_FALSE(HasPolicy(1001));
 
-  auto session = std::make_shared<VpnClientMultiChannelSession>(UdpDynMux::PskType{}, "dummy");
+  auto session = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "dummy");
   PolicyRule subtreeRule{.Action = PolicyRule::EndpointRoute{session}, .Scope = PolicyScope::ProcessSubtree};
 
   registry.AddPathRule("C:\\App\\app.exe", subtreeRule);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -39,24 +40,25 @@ public:
   [[nodiscard]] virtual auto GetAddressInfo(const Address& address) const -> std::optional<IpAddressInfo> = 0;
 };
 
-class WinDivertRoutingMode : public RoutingMode, public WinDivertRouteCallback {
+class RoutingModeWinDivert : public RoutingMode, public WinDivertRouteCallback {
 public:
-  WinDivertRoutingMode(TunnelDataPlanePolicyResolverCallback& policyResolver, std::weak_ptr<VpnSplitRule> vpnSplitRule,
-                       WindowsLocalAddressMonitor& windowsLocalAddressMonitor, ConnectionTracker& connectionTracker);
-  ~WinDivertRoutingMode() override = default;
+  RoutingModeWinDivert(VpnPolicyResolverCallback& policyResolver, std::weak_ptr<VpnSplitRule> vpnSplitRule,
+                       WindowsLocalAddressMonitor& windowsLocalAddressMonitor);
+  ~RoutingModeWinDivert() override = default;
 
-  WinDivertRoutingMode(const WinDivertRoutingMode&) = delete;
-  auto operator=(const WinDivertRoutingMode&) -> WinDivertRoutingMode& = delete;
-  WinDivertRoutingMode(WinDivertRoutingMode&&) = delete;
-  auto operator=(WinDivertRoutingMode&&) -> WinDivertRoutingMode& = delete;
+  RoutingModeWinDivert(const RoutingModeWinDivert&) = delete;
+  auto operator=(const RoutingModeWinDivert&) -> RoutingModeWinDivert& = delete;
+  RoutingModeWinDivert(RoutingModeWinDivert&&) = delete;
+  auto operator=(RoutingModeWinDivert&&) -> RoutingModeWinDivert& = delete;
 
+  void AttachConnectionTracker(ConnectionTracker& tracker) override;
   void Configure(std::span<const Interface::IpAddress> addresses, int32_t mtu);
-  auto CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint>;
+  auto CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint> override;
 
   auto SelectOutput(const ConnectionTracker::ConnectionKey& key)
       -> std::optional<ConnectionTracker::Selector::Action> override;
   auto SelectInput(const ConnectionTracker::ConnectionKey& key,
-                   const std::weak_ptr<VpnClientMultiChannelSession>& session)
+                   const std::weak_ptr<VpnClientSession>& session)
       -> std::optional<ConnectionTracker::Selector::Action> override;
 
   auto WinDivertRouteOutbound(Packet& packet) -> WinDivertRouteCallback::Result override;
@@ -69,10 +71,10 @@ private:
     int32_t Mtu{0};
   };
 
-  TunnelDataPlanePolicyResolverCallback& _PolicyResolver;
+  VpnPolicyResolverCallback& _PolicyResolver;
   std::weak_ptr<VpnSplitRule> _VpnSplitRule;
   WindowsLocalAddressMonitor& _WindowsLocalAddressMonitor;
-  ConnectionTracker& _ConnectionTracker;
+  std::optional<std::reference_wrapper<ConnectionTracker>> _ConnectionTracker;
   NatContext _NatContext;
 };
 

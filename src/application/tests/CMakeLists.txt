@@ -6,7 +6,7 @@ target_compile_options(vpn_connection_tracker_test PRIVATE -fsanitize=address)
 target_link_options(vpn_connection_tracker_test PRIVATE -fsanitize=address)
 gtest_discover_tests(vpn_connection_tracker_test DISCOVERY_MODE PRE_TEST)
 
-add_executable(vpn_client_test TestVpnClientMultiChannel.cpp)
+add_executable(vpn_client_test TestVpnClient.cpp)
 target_link_libraries(vpn_client_test PRIVATE great-hole-application-asan great-hole-core-asan omni-timetravel-asan GTest::gtest)
 target_compile_options(vpn_client_test PRIVATE -fsanitize=address)
 target_link_options(vpn_client_test PRIVATE -fsanitize=address)
