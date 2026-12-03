@@ -20,10 +20,9 @@ auto FormatIpAddress(const gh::Interface::Ip6Address& addr) -> std::string {
   return boost::asio::ip::address_v6(addr.Bytes).to_string();
 }
 
-void PrintInterfaceState(
-    const std::string& stepName,
-    const std::map<gh::windows::network::InterfaceMonitor::InterfaceKey, gh::Interface::InterfaceInfo>& interfaces,
-    gh::windows::network::InterfaceMonitor::InterfaceKey targetLuid) {
+void PrintInterfaceState(const std::string& stepName,
+                         const std::map<gh::Interface::InterfaceLuid, gh::Interface::InterfaceInfo>& interfaces,
+                         gh::Interface::InterfaceLuid targetLuid) {
   std::cout << "--- " << stepName << " ---" << std::endl;
   auto iterator = interfaces.find(targetLuid);
   if (iterator == interfaces.end()) {

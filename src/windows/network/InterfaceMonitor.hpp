@@ -20,20 +20,17 @@
 #include <ws2tcpip.h>
 
 #include "ExternalQueue.hpp"
+#include "InterfaceWin32.hpp"
 #include "Logger.hpp"
-#include "ServiceBase.hpp"
 #include "RoutingModeWinDivert.hpp"
+#include "ServiceBase.hpp"
 
 namespace gh::windows::network {
 
 class InterfaceMonitor : public ServiceBase, public WindowsLocalAddressMonitor {
 public:
-  using InterfaceLuid = Interface::InterfaceLuid;
-  using InterfaceKey = InterfaceLuid;
   template <Interface::AddressTypes AddressType> using InterfaceAddress = Interface::InterfaceAddress<AddressType>;
-  using IpInterfaceCommon = Interface::IpInterfaceCommon;
   template <Interface::AddressTypes AddressType> using IpInterfaceInfo = Interface::IpInterfaceInfo<AddressType>;
-  using InterfaceInfo = Interface::InterfaceInfo;
 
   explicit InterfaceMonitor(boost::asio::any_io_executor executor);
   ~InterfaceMonitor() override;
@@ -46,15 +43,15 @@ public:
   [[nodiscard]] auto GetName() const -> std::string override { return "InterfaceMonitor"; }
 
   // Retrieves the current cached snapshot of Windows network interfaces and their IP addresses.
-  [[nodiscard]] auto GetInterfaces(bool refresh) -> const std::map<InterfaceKey, InterfaceInfo>&;
+  [[nodiscard]] auto GetInterfaces(bool refresh) -> const std::map<Interface::InterfaceLuid, Interface::InterfaceInfo>&;
   [[nodiscard]] auto GetAddressInfo(const Address& address) const -> std::optional<IpAddressInfo> override;
 
   // Refreshes cached snapshots of IP interfaces and addresses while preserving OriginalDnsServers.
   void Refresh();
 
-  auto OverrideDnsServers(InterfaceLuid interfaceLuid, const std::vector<Interface::IpAddress>& dnsServers)
+  auto OverrideDnsServers(Interface::InterfaceLuid interfaceLuid, const std::vector<Interface::IpAddress>& dnsServers)
       -> std::expected<void, std::string>;
-  auto RestoreDnsServers(InterfaceLuid interfaceLuid) -> std::expected<void, std::string>;
+  auto RestoreDnsServers(Interface::InterfaceLuid interfaceLuid) -> std::expected<void, std::string>;
 
 protected:
   auto DoStart() -> Omni::Fiber::Coroutine<ErrorCode> override;
@@ -80,7 +77,7 @@ private:
   };
 
   auto QueryAddresses() -> std::map<Address, IpAddressInfo>;
-  auto QueryIpInterfaces() -> std::map<InterfaceKey, InterfaceInfo>;
+  auto QueryIpInterfaces() -> std::map<Interface::InterfaceLuid, Interface::InterfaceInfo>;
   static auto ConvertSockaddrInet(const SOCKADDR_INET& addr) -> std::optional<Address>;
   auto HandleAddressChangeEvent(AddressChangeEvent& event) -> bool;
   void HandleInterfaceChangeEvent(InterfaceChangeEvent& event);
@@ -90,7 +87,7 @@ private:
                                                   MIB_NOTIFICATION_TYPE notificationType);
 
   std::map<Address, IpAddressInfo> _Addresses;
-  std::map<InterfaceKey, InterfaceInfo> _Interfaces;
+  std::map<Interface::InterfaceLuid, Interface::InterfaceInfo> _Interfaces;
   Omni::Fiber::ExternalQueue<Task> _TaskQueue;
   mutable base::ComponentLogger _Logger{boost::log::keywords::channel = "InterfaceMonitor"};
 };

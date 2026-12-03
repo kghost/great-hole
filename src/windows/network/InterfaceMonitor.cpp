@@ -41,7 +41,7 @@ auto GetInterfaceAlias(const NET_LUID& luid) -> std::optional<std::string> {
 InterfaceMonitor::InterfaceMonitor(boost::asio::any_io_executor executor) : _TaskQueue(std::move(executor)) {}
 
 InterfaceMonitor::~InterfaceMonitor() {
-  std::vector<InterfaceLuid> luidsToRestore;
+  std::vector<Interface::InterfaceLuid> luidsToRestore;
   for (const auto& [luid, info] : _Interfaces) {
     bool hasOriginal = (info.V4Info.has_value() && info.V4Info->OriginalDnsServers.has_value()) ||
                        (info.V6Info.has_value() && info.V6Info->OriginalDnsServers.has_value());
@@ -67,7 +67,8 @@ auto InterfaceMonitor::GetAddressInfo(const Address& address) const -> std::opti
   return std::nullopt;
 }
 
-auto InterfaceMonitor::GetInterfaces(bool refresh) -> const std::map<InterfaceKey, InterfaceInfo>& {
+auto InterfaceMonitor::GetInterfaces(bool refresh)
+    -> const std::map<Interface::InterfaceLuid, Interface::InterfaceInfo>& {
   if (refresh) {
     Refresh();
   }
@@ -156,8 +157,8 @@ auto InterfaceMonitor::ConvertSockaddrInet(const SOCKADDR_INET& addr) -> std::op
 }
 
 namespace {
-void RemoveAddressFromInterface(std::map<InterfaceMonitor::InterfaceKey, InterfaceMonitor::InterfaceInfo>& interfaces,
-                                const InterfaceMonitor::Address& address, InterfaceMonitor::InterfaceKey luidValue) {
+void RemoveAddressFromInterface(std::map<Interface::InterfaceLuid, Interface::InterfaceInfo>& interfaces,
+                                const InterfaceMonitor::Address& address, Interface::InterfaceLuid luidValue) {
   auto iterator = interfaces.find(luidValue);
   if (iterator == interfaces.end()) {
     return;
@@ -179,17 +180,17 @@ void RemoveAddressFromInterface(std::map<InterfaceMonitor::InterfaceKey, Interfa
   }
 }
 
-void AddAddressToInterface(std::map<InterfaceMonitor::InterfaceKey, InterfaceMonitor::InterfaceInfo>& interfaces,
+void AddAddressToInterface(std::map<Interface::InterfaceLuid, Interface::InterfaceInfo>& interfaces,
                            const InterfaceMonitor::Address& address, uint8_t prefixLength,
-                           InterfaceMonitor::InterfaceKey luidValue, NET_IFINDEX ifIndex) {
+                           Interface::InterfaceLuid luidValue, NET_IFINDEX ifIndex) {
   auto iterator = interfaces.find(luidValue);
   if (iterator == interfaces.end()) {
     NET_LUID luid{};
     luid.Value = luidValue;
     iterator = interfaces
-                   .try_emplace(luidValue, InterfaceMonitor::InterfaceInfo{.InterfaceIndex = ifIndex,
-                                                                           .InterfaceLuid = luidValue,
-                                                                           .InterfaceName = GetInterfaceAlias(luid)})
+                   .try_emplace(luidValue, Interface::InterfaceInfo{.InterfaceIndex = ifIndex,
+                                                                    .InterfaceLuid = luidValue,
+                                                                    .InterfaceName = GetInterfaceAlias(luid)})
                    .first;
   }
   if (std::holds_alternative<boost::asio::ip::address_v4>(address)) {
@@ -211,17 +212,17 @@ void AddAddressToInterface(std::map<InterfaceMonitor::InterfaceKey, InterfaceMon
   }
 }
 
-void AddDnsServerToInterface(std::map<InterfaceMonitor::InterfaceKey, InterfaceMonitor::InterfaceInfo>& interfaces,
-                             const InterfaceMonitor::Address& address, InterfaceMonitor::InterfaceKey luidValue,
+void AddDnsServerToInterface(std::map<Interface::InterfaceLuid, Interface::InterfaceInfo>& interfaces,
+                             const InterfaceMonitor::Address& address, Interface::InterfaceLuid luidValue,
                              NET_IFINDEX ifIndex) {
   auto iterator = interfaces.find(luidValue);
   if (iterator == interfaces.end()) {
     NET_LUID luid{};
     luid.Value = luidValue;
     iterator = interfaces
-                   .try_emplace(luidValue, InterfaceMonitor::InterfaceInfo{.InterfaceIndex = ifIndex,
-                                                                           .InterfaceLuid = luidValue,
-                                                                           .InterfaceName = GetInterfaceAlias(luid)})
+                   .try_emplace(luidValue, Interface::InterfaceInfo{.InterfaceIndex = ifIndex,
+                                                                    .InterfaceLuid = luidValue,
+                                                                    .InterfaceName = GetInterfaceAlias(luid)})
                    .first;
   }
   if (std::holds_alternative<boost::asio::ip::address_v4>(address)) {
@@ -376,10 +377,11 @@ void InterfaceMonitor::HandleInterfaceChangeEvent(InterfaceChangeEvent& event) {
       return;
     }
 
-    auto [iterator, inserted] = _Interfaces.try_emplace(
-        event.Row.InterfaceLuid.Value, InterfaceInfo{.InterfaceIndex = event.Row.InterfaceIndex,
-                                                     .InterfaceLuid = event.Row.InterfaceLuid.Value,
-                                                     .InterfaceName = GetInterfaceAlias(event.Row.InterfaceLuid)});
+    auto [iterator, inserted] =
+        _Interfaces.try_emplace(event.Row.InterfaceLuid.Value,
+                                Interface::InterfaceInfo{.InterfaceIndex = event.Row.InterfaceIndex,
+                                                         .InterfaceLuid = event.Row.InterfaceLuid.Value,
+                                                         .InterfaceName = GetInterfaceAlias(event.Row.InterfaceLuid)});
 
     if (!inserted) {
       iterator->second.InterfaceLuid = event.Row.InterfaceLuid.Value;
@@ -392,7 +394,7 @@ void InterfaceMonitor::HandleInterfaceChangeEvent(InterfaceChangeEvent& event) {
     }
 
     if (event.Row.Family == AF_INET) {
-      IpInterfaceCommon newIpInfo{
+      Interface::IpInterfaceCommon newIpInfo{
           .NlMtu = event.Row.NlMtu,
           .Metric = event.Row.Metric,
           .Connected = event.Row.Connected != FALSE,
@@ -419,7 +421,7 @@ void InterfaceMonitor::HandleInterfaceChangeEvent(InterfaceChangeEvent& event) {
             << ", Forwarding=" << (newIpInfo.ForwardingEnabled ? "Yes" : "No");
       }
     } else if (event.Row.Family == AF_INET6) {
-      IpInterfaceCommon newIpInfo{
+      Interface::IpInterfaceCommon newIpInfo{
           .NlMtu = event.Row.NlMtu,
           .Metric = event.Row.Metric,
           .Connected = event.Row.Connected != FALSE,
@@ -589,8 +591,8 @@ auto InterfaceMonitor::QueryAddresses() -> std::map<Address, IpAddressInfo> {
   return result;
 }
 
-auto InterfaceMonitor::QueryIpInterfaces() -> std::map<InterfaceKey, InterfaceInfo> {
-  std::map<InterfaceKey, InterfaceInfo> result;
+auto InterfaceMonitor::QueryIpInterfaces() -> std::map<Interface::InterfaceLuid, Interface::InterfaceInfo> {
+  std::map<Interface::InterfaceLuid, Interface::InterfaceInfo> result;
   PMIB_IPINTERFACE_TABLE pTable = nullptr;
   ULONG dwRetVal = GetIpInterfaceTable(AF_UNSPEC, &pTable);
   if (dwRetVal != NO_ERROR || pTable == nullptr) {
@@ -600,11 +602,11 @@ auto InterfaceMonitor::QueryIpInterfaces() -> std::map<InterfaceKey, InterfaceIn
 
   // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-array-to-pointer-decay)
   for (const auto& row : std::span(pTable->Table, pTable->NumEntries)) {
-    InterfaceKey key = row.InterfaceLuid.Value;
+    Interface::InterfaceLuid key = row.InterfaceLuid.Value;
     auto [iterator, inserted] =
-        result.try_emplace(key, InterfaceInfo{.InterfaceIndex = row.InterfaceIndex,
-                                              .InterfaceLuid = row.InterfaceLuid.Value,
-                                              .InterfaceName = GetInterfaceAlias(row.InterfaceLuid)});
+        result.try_emplace(key, Interface::InterfaceInfo{.InterfaceIndex = row.InterfaceIndex,
+                                                         .InterfaceLuid = row.InterfaceLuid.Value,
+                                                         .InterfaceName = GetInterfaceAlias(row.InterfaceLuid)});
     if (!inserted) {
       if (iterator->second.InterfaceIndex == 0) {
         iterator->second.InterfaceIndex = row.InterfaceIndex;
@@ -613,7 +615,7 @@ auto InterfaceMonitor::QueryIpInterfaces() -> std::map<InterfaceKey, InterfaceIn
         iterator->second.InterfaceName = GetInterfaceAlias(row.InterfaceLuid);
       }
     }
-    IpInterfaceCommon ipInfo{
+    Interface::IpInterfaceCommon ipInfo{
         .NlMtu = row.NlMtu,
         .Metric = row.Metric,
         .Connected = row.Connected != FALSE,
@@ -680,7 +682,7 @@ void WINAPI InterfaceMonitor::OnIpInterfaceChangedCallback(PVOID context, PMIB_I
   future.wait();
 }
 
-auto InterfaceMonitor::OverrideDnsServers(InterfaceLuid interfaceLuid,
+auto InterfaceMonitor::OverrideDnsServers(Interface::InterfaceLuid interfaceLuid,
                                           const std::vector<Interface::IpAddress>& dnsServers)
     -> std::expected<void, std::string> {
   if (dnsServers.empty()) {
@@ -694,9 +696,9 @@ auto InterfaceMonitor::OverrideDnsServers(InterfaceLuid interfaceLuid,
     NET_IFINDEX ifIndex = 0;
     ConvertInterfaceLuidToIndex(&luid, &ifIndex);
     iterator = _Interfaces
-                   .try_emplace(interfaceLuid, InterfaceInfo{.InterfaceIndex = ifIndex,
-                                                             .InterfaceLuid = interfaceLuid,
-                                                             .InterfaceName = GetInterfaceAlias(luid)})
+                   .try_emplace(interfaceLuid, Interface::InterfaceInfo{.InterfaceIndex = ifIndex,
+                                                                        .InterfaceLuid = interfaceLuid,
+                                                                        .InterfaceName = GetInterfaceAlias(luid)})
                    .first;
   }
 
@@ -797,7 +799,7 @@ auto InterfaceMonitor::OverrideDnsServers(InterfaceLuid interfaceLuid,
   return {};
 }
 
-auto InterfaceMonitor::RestoreDnsServers(InterfaceLuid interfaceLuid) -> std::expected<void, std::string> {
+auto InterfaceMonitor::RestoreDnsServers(Interface::InterfaceLuid interfaceLuid) -> std::expected<void, std::string> {
   auto iterator = _Interfaces.find(interfaceLuid);
   if (iterator == _Interfaces.end()) {
     return std::unexpected("Interface LUID " + std::to_string(interfaceLuid) + " not found");

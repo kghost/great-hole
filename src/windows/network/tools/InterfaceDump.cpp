@@ -25,8 +25,7 @@ auto FormatIpAddress(const gh::Interface::Ip6Address& addr) -> std::string {
   return boost::asio::ip::address_v6(addr.Bytes).to_string();
 }
 
-void PrintInterfaces(
-    const std::map<gh::windows::network::InterfaceMonitor::InterfaceKey, gh::Interface::InterfaceInfo>& interfaces) {
+void PrintInterfaces(const std::map<gh::Interface::InterfaceLuid, gh::Interface::InterfaceInfo>& interfaces) {
   std::cout << "=================== Network Interfaces ===================" << std::endl;
   if (interfaces.empty()) {
     std::cout << "No interfaces found." << std::endl;
