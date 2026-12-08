@@ -435,8 +435,8 @@ TEST(PcapNgWriterTest, WritesShbIdbAndEpbWithDirectionAndInterface) {
 
     const std::vector<uint8_t> pkt1 = {0x45, 0x00, 0x00, 0x14, 0x01};
     const std::vector<uint8_t> pkt2 = {0x60, 0x00, 0x00, 0x00};
-    writer.WritePacket(pkt1, 12, PcapNgWriter::Direction::kOutbound, "Outbound [Forward]");
-    writer.WritePacket(pkt2, 7, PcapNgWriter::Direction::kInbound, "Inbound [Inject]");
+    writer.WritePacket(pkt1, 12, PcapNgWriter::Direction::kOutbound, PcapNgWriter::PacketType::kOutboundForward);
+    writer.WritePacket(pkt2, 7, PcapNgWriter::Direction::kInbound, PcapNgWriter::PacketType::kInboundInject);
   }
 
   const auto blocks = ReadAllPcapNgBlocks(tempPath);

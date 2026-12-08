@@ -7,7 +7,6 @@
 #include <mutex>
 #include <optional>
 #include <span>
-#include <string_view>
 #include <unordered_map>
 
 namespace gh {
@@ -28,6 +27,18 @@ public:
     kOutbound = 2,
   };
 
+  enum class PacketType : uint8_t {
+    // Byte 0 (0x00FF): Outbound
+    kOutboundForward = 0,
+    kOutboundDiscard = 1,
+    kOutboundBypass = 2,
+    // Byte 1 (0xFF00): Inbound
+    kInboundInject = 8,
+    kInboundDiscard = 9,
+  };
+
+  static constexpr auto ToMask(PacketType type) -> uint32_t { return 1U << static_cast<uint32_t>(type); }
+
   static auto OpenFromEnv(const wchar_t* envVarName = L"GREATHOLE_WINDIVERT_PCAP",
                           const wchar_t* maskEnvVarName = L"GREATHOLE_WINDIVERT_PCAP_MASK",
                           uint32_t defaultCaptureMask = 0xFFFFFFFFU) -> std::optional<PcapNgWriter>;
@@ -35,8 +46,7 @@ public:
   [[nodiscard]] auto IsOpen() const -> bool;
   [[nodiscard]] auto CaptureMask() const -> uint32_t;
 
-  void WritePacket(std::span<const uint8_t> data, uint32_t interfaceIndex, Direction direction,
-                   std::string_view comment = {}, uint32_t packetTypeMask = 0xFFFFFFFFU);
+  void WritePacket(std::span<const uint8_t> data, uint32_t interfaceIndex, Direction direction, PacketType packetType);
   void Flush();
 
 private:

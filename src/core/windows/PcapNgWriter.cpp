@@ -7,6 +7,7 @@
 #include <format>
 #include <limits>
 #include <string>
+#include <string_view>
 
 #include <windows.h>
 
@@ -66,6 +67,34 @@ auto ParseCaptureMask(const wchar_t* maskEnvVarName, uint32_t defaultCaptureMask
     return defaultCaptureMask;
   }
   return static_cast<uint32_t>(parsed);
+}
+
+auto FormatPacketComment(PcapNgWriter::Direction direction, PcapNgWriter::PacketType packetType) -> std::string_view {
+  switch (direction) {
+  case PcapNgWriter::Direction::kOutbound:
+    switch (packetType) {
+    case PcapNgWriter::PacketType::kOutboundForward:
+      return "Outbound [Forward]";
+    case PcapNgWriter::PacketType::kOutboundDiscard:
+      return "Outbound [Discard]";
+    case PcapNgWriter::PacketType::kOutboundBypass:
+      return "Outbound [Bypass]";
+    default:
+      return "Outbound";
+    }
+  case PcapNgWriter::Direction::kInbound:
+    switch (packetType) {
+    case PcapNgWriter::PacketType::kInboundInject:
+      return "Inbound [Inject]";
+    case PcapNgWriter::PacketType::kInboundDiscard:
+      return "Inbound [Discard]";
+    default:
+      return "Inbound";
+    }
+  case PcapNgWriter::Direction::kUnknown:
+  default:
+    return "Unknown";
+  }
 }
 
 } // namespace
@@ -135,7 +164,8 @@ void PcapNgWriter::Flush() {
 }
 
 void PcapNgWriter::WritePacket(std::span<const uint8_t> data, uint32_t interfaceIndex, Direction direction,
-                               std::string_view comment, uint32_t packetTypeMask) {
+                               PacketType packetType) {
+  const uint32_t packetTypeMask = ToMask(packetType);
   if (!_State || (_State->CaptureMask & packetTypeMask) == 0U || data.size() > (std::numeric_limits<uint32_t>::max)()) {
     return;
   }
@@ -154,12 +184,10 @@ void PcapNgWriter::WritePacket(std::span<const uint8_t> data, uint32_t interface
 
   const auto capLen = static_cast<uint32_t>(data.size());
   const std::size_t paddedDataLen = PadTo4(data.size());
+  const std::string_view comment = FormatPacketComment(direction, packetType);
 
-  // Options: epb_flags (4 + 4 bytes) + optional epb_comment (4 + padded) + endofopt (4 bytes)
-  std::size_t optionsSize = 8 + 4;
-  if (!comment.empty()) {
-    optionsSize += 4 + PadTo4(comment.size());
-  }
+  // Options: epb_flags (4 + 4 bytes) + epb_comment (4 + padded) + endofopt (4 bytes)
+  const std::size_t optionsSize = 8 + (4 + PadTo4(comment.size())) + 4;
 
   const auto blockTotalLength = static_cast<uint32_t>(32 + paddedDataLen + optionsSize);
 
@@ -176,13 +204,8 @@ void PcapNgWriter::WritePacket(std::span<const uint8_t> data, uint32_t interface
   const uint32_t flags = static_cast<uint32_t>(direction) & 0x3U;
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
   WriteOption(kOptEpbFlags, std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(&flags), sizeof(flags)));
-
-  if (!comment.empty()) {
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    WriteOption(kOptComment,
-                std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(comment.data()), comment.size()));
-  }
-
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  WriteOption(kOptComment, std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(comment.data()), comment.size()));
   WriteOption(kOptEndOfOpt, {});
   WritePod(blockTotalLength);
 }

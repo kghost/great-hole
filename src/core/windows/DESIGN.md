@@ -71,7 +71,7 @@ Each captured packet that is not bypassed by the fast bypass callback is evaluat
 When `GREATHOLE_WINDIVERT_PCAP` is set, `WinDivert` initializes `PcapNgWriter` via `PcapNgWriter::OpenFromEnv(...)` on `DoStart()` and resets it on `DoGracefulStop()`:
 
 - Dynamically emits an Interface Description Block (IDB, `LINKTYPE_RAW = 101`, `if_name = "if<IfIdx>"`) for each Windows `InterfaceIndex` encountered.
-- Writes an Enhanced Packet Block (EPB) for outbound (`Forward = 0x0001`, `Discard = 0x0002`, `Bypass = 0x0004`, byte 0) and inbound (`Inject = 0x0100`, `Discard = 0x0200`, byte 1) packets filtered by `GREATHOLE_WINDIVERT_PCAP_MASK` (defaulting to `0x0101`: Outbound Forward + Inbound Inject), with `epb_flags` encoding direction (`1 = Inbound`, `2 = Outbound`) and `epb_comment` recording the routing action.
+- Writes an Enhanced Packet Block (EPB) for outbound (`Forward = 0x0001`, `Discard = 0x0002`, `Bypass = 0x0004`, byte 0) and inbound (`Inject = 0x0100`, `Discard = 0x0200`, byte 1) packets filtered by `GREATHOLE_WINDIVERT_PCAP_MASK` (defaulting to `0x0101`: Outbound Forward + Inbound Inject), with `epb_flags` encoding direction (`1 = Inbound`, `2 = Outbound`) and `epb_comment` derived from `Direction` and `PacketType`.
 
 ## Unit Testing Fake WinDivert DLL
 
