@@ -386,6 +386,12 @@ JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* jvm, void* /*reserved*/) {
 
 extern "C" {
 
+JNIEXPORT jstring JNICALL Java_info_kghost_android_1hole_vpn_dataplane_JniTunnelDataPlaneNative_GetVersion(
+    JNIEnv* env, jclass /*clazz*/) {
+  auto version = gh::Interface::PlatformInterface::GetVersion();
+  return env->NewStringUTF(version.c_str());
+}
+
 JNIEXPORT jlong JNICALL Java_info_kghost_android_1hole_vpn_dataplane_JniTunnelDataPlaneNative_nativeCreate(
     JNIEnv* env, jclass /*clazz*/, jobject callbacks, jobject connectivityManager) {
   auto* session = new gh::JniSession(env, callbacks, connectivityManager);

@@ -80,7 +80,7 @@ Using `std::weak_ptr` instead of raw pointers or `std::shared_ptr` ensures:
 ### DLL Boundary (`GREAT_HOLE_INTERFACE_API`)
 - On Windows, `great-hole-windows` is built as a `SHARED` library (`DLL`) with `GREAT_HOLE_WINDOWS_BUILD_DLL` defined privately.
 - Only the factory function `CreatePlatform(DataPlaneCallbacks&)` is marked `GREAT_HOLE_INTERFACE_API`. All other interactions with `PlatformInterface` occur through virtual method dispatch on the returned `std::shared_ptr<PlatformInterface>`, avoiding the need to export internal implementation classes.
-- `PlatformInterface::GetVersion()` is a virtual method with a default implementation in `InterfaceVersion.cpp` (statically linked into both the DLL and any consumer linking `great-hole-interface`), allowing the DLL's vtable to report the exact version compiled into the implementation binary.
+- `PlatformInterface::GetVersion()` is a `static` method defined in `InterfaceVersion.cpp` (statically linked into consumers of `great-hole-interface`), allowing callers such as static JNI entry points to query the build-time version without instantiating a `PlatformInterface`.
 
 ---
 

@@ -9,6 +9,14 @@ extern "C" {
 #endif
 /*
  * Class:     info_kghost_android_hole_vpn_dataplane_JniTunnelDataPlaneNative
+ * Method:    GetVersion
+ * Signature: ()Ljava/lang/String;
+ */
+JNIEXPORT jstring JNICALL Java_info_kghost_android_1hole_vpn_dataplane_JniTunnelDataPlaneNative_GetVersion
+  (JNIEnv *, jclass);
+
+/*
+ * Class:     info_kghost_android_hole_vpn_dataplane_JniTunnelDataPlaneNative
  * Method:    nativeCreate
  * Signature: (Linfo/kghost/android_hole/vpn/dataplane/TunnelDataPlaneCallbacks;Landroid/net/ConnectivityManager;)J
  */

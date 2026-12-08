@@ -45,7 +45,7 @@ namespace gh::Interface {
 ```
 
 - **`CreatePlatform(callbacks)`**: Instantiates the platform-specific implementation. The caller must ensure `callbacks` outlives the returned `PlatformInterface` (or until `StopEngine()` completes).
-- **`GetVersion() -> std::string`**: Returns the build-time version string captured from `git describe --tags` (or `"unknown"` if Git metadata was unavailable at configure time).
+- **`static GetVersion() -> std::string`**: Returns the build-time version string captured from `git describe --tags` (or `"unknown"` if Git metadata was unavailable at configure time). Can be called without instantiating `PlatformInterface`.
 
 ### Engine & VPN Lifecycle
 

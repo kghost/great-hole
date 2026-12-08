@@ -30,9 +30,9 @@ namespace gh::Interface {
 
 // Interface for the Tunnel Data Plane and Policy Engine
 class PlatformInterface
-#if defined(_WIN32)
+#ifdef _WIN32
     : public PlatformInterfaceWin32
-#elif defined(__ANDROID__)
+#elifdef __ANDROID__
     : public PlatformInterfaceAndroid
 #endif
 {
@@ -45,7 +45,7 @@ public:
   PlatformInterface(PlatformInterface&&) = delete;
   auto operator=(PlatformInterface&&) -> PlatformInterface& = delete;
 
-  virtual auto GetVersion() -> std::string;
+  static auto GetVersion() -> std::string;
 
   virtual auto StartEngine() -> std::error_code = 0;
   virtual auto StopEngine() -> std::error_code = 0;
