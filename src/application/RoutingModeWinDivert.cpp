@@ -72,21 +72,17 @@ RoutingModeWinDivert::RoutingModeWinDivert(VpnPolicyResolverCallback& policyReso
     : _PolicyResolver(policyResolver), _VpnSplitRule(std::move(vpnSplitRule)),
       _WindowsLocalAddressMonitor(windowsLocalAddressMonitor) {}
 
-void RoutingModeWinDivert::AttachConnectionTracker(ConnectionTracker& tracker) {
-  _ConnectionTracker = tracker;
-}
+void RoutingModeWinDivert::AttachConnectionTracker(ConnectionTracker& tracker) { _ConnectionTracker = tracker; }
 
 void RoutingModeWinDivert::Configure(std::span<const Interface::IpAddress> addresses, int32_t mtu) {
   _NatContext.Ip4Addresses.clear();
   _NatContext.Ip6Addresses.clear();
   for (const auto& address : addresses) {
-    std::visit(Overload{[this](const Interface::Ip4Address& addr) -> void {
-                          _NatContext.Ip4Addresses.emplace_back(addr.Bytes);
-                        },
-                        [this](const Interface::Ip6Address& addr) -> void {
-                          _NatContext.Ip6Addresses.emplace_back(addr.Bytes);
-                        }},
-               address);
+    std::visit(
+        Overload{
+            [this](const Interface::Ip4Address& addr) -> void { _NatContext.Ip4Addresses.emplace_back(addr.Bytes); },
+            [this](const Interface::Ip6Address& addr) -> void { _NatContext.Ip6Addresses.emplace_back(addr.Bytes); }},
+        address);
   }
   _NatContext.Mtu = mtu;
 }
@@ -120,18 +116,18 @@ auto RoutingModeWinDivert::SelectOutput(const ConnectionTracker::ConnectionKey& 
                            if (_NatContext.Ip4Addresses.empty()) {
                              return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Discard{}));
                            }
-                           return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::RouteVia{session}),
-                                         Action::Snat4{.LocalAddress = _NatContext.Ip4Addresses[0],
-                                                       .LocalPort = std::nullopt});
+                           return Action(
+                               std::make_unique<VpnClient::Mark>(VpnClient::Mark::RouteVia{session}),
+                               Action::Snat4{.LocalAddress = _NatContext.Ip4Addresses[0], .LocalPort = std::nullopt});
                          } else if constexpr (std::is_same_v<KeyType, ConnectionTracker::Ip6TcpKey> ||
                                               std::is_same_v<KeyType, ConnectionTracker::Ip6UdpKey> ||
                                               std::is_same_v<KeyType, ConnectionTracker::Icmp6Key>) {
                            if (_NatContext.Ip6Addresses.empty()) {
                              return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Discard{}));
                            }
-                           return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::RouteVia{session}),
-                                         Action::Snat6{.LocalAddress = _NatContext.Ip6Addresses[0],
-                                                       .LocalPort = std::nullopt});
+                           return Action(
+                               std::make_unique<VpnClient::Mark>(VpnClient::Mark::RouteVia{session}),
+                               Action::Snat6{.LocalAddress = _NatContext.Ip6Addresses[0], .LocalPort = std::nullopt});
                          } else {
                            static_assert(false);
                            std::unreachable();
@@ -190,28 +186,28 @@ auto RoutingModeWinDivert::WinDivertRouteOutbound(Packet& packet) -> WinDivertRo
 
   assert(_ConnectionTracker.has_value());
   RoutingMode::OutputSelector outputSelector{*this};
-  auto result = _ConnectionTracker->get().LookupAndUpdate<ConnectionTracker::ConnectionDirectionOutput>(packet,
-                                                                                                        outputSelector);
+  auto result =
+      _ConnectionTracker->get().LookupAndUpdate<ConnectionTracker::ConnectionDirectionOutput>(packet, outputSelector);
   if (result.has_value()) {
     auto mark = std::dynamic_pointer_cast<VpnClient::Mark>(result.value());
-    return std::visit(Overload{
-                          [](VpnClient::Mark::ToBeSelected) -> gh::WinDivertRouteCallback::Result {
-                            assert(false && "should not reach here");
-                            std::unreachable();
-                          },
-                          [](VpnClient::Mark::Bypass) -> gh::WinDivertRouteCallback::Result {
-                            return WinDivertRouteCallback::Result::Bypass;
-                          },
-                          [](VpnClient::Mark::Discard) -> gh::WinDivertRouteCallback::Result {
-                            return WinDivertRouteCallback::Result::Discard;
-                          },
-                          [&packet, &mark](const VpnClient::Mark::RouteVia& /*routeVia*/)
-                              -> gh::WinDivertRouteCallback::Result {
-                            packet.SetMark(mark);
-                            return WinDivertRouteCallback::Result::Normal;
-                          },
-                      },
-                      mark->GetValue());
+    return std::visit(
+        Overload{
+            [](VpnClient::Mark::ToBeSelected) -> gh::WinDivertRouteCallback::Result {
+              assert(false && "should not reach here");
+              std::unreachable();
+            },
+            [](VpnClient::Mark::Bypass) -> gh::WinDivertRouteCallback::Result {
+              return WinDivertRouteCallback::Result::Bypass;
+            },
+            [](VpnClient::Mark::Discard) -> gh::WinDivertRouteCallback::Result {
+              return WinDivertRouteCallback::Result::Discard;
+            },
+            [&packet, &mark](const VpnClient::Mark::RouteVia& /*routeVia*/) -> gh::WinDivertRouteCallback::Result {
+              packet.SetMark(mark);
+              return WinDivertRouteCallback::Result::Normal;
+            },
+        },
+        mark->GetValue());
   }
   if (result.error() == Error(AppMinorErrorCategory::kPacketDropped)) {
     return WinDivertRouteCallback::Result::Discard;

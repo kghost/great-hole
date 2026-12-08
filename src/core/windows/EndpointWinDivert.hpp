@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include "Endpoint.hpp"
+#include "PcapNgWriter.hpp"
 
 namespace gh {
 
@@ -51,6 +52,7 @@ private:
   boost::asio::any_io_executor _Executor;
   const std::string _Name;
   WinDivertRouteCallback& _RouteCallback;
+  std::optional<PcapNgWriter> _PcapWriter;
 
   HANDLE _WinDivertHandle = INVALID_HANDLE_VALUE;
   HANDLE _ReadEvent = nullptr;

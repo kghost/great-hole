@@ -1,9 +1,9 @@
 #include "EndpointWinDivert.hpp"
 
-#include <boost/log/trivial.hpp>
 #include <format>
 #include <utility>
 
+#include <boost/log/trivial.hpp>
 #include <windivert.h>
 
 #include "Asio.hpp"
@@ -11,6 +11,17 @@
 #include "ErrorCode.hpp"
 
 namespace gh {
+
+namespace {
+
+constexpr uint32_t kCaptureOutboundForward = 1U << 0;
+constexpr uint32_t kCaptureOutboundDiscard = 1U << 1;
+constexpr uint32_t kCaptureOutboundBypass = 1U << 2;
+constexpr uint32_t kCaptureInboundInject = 1U << 8;
+constexpr uint32_t kCaptureInboundDiscard = 1U << 9;
+constexpr uint32_t kDefaultCaptureMask = kCaptureOutboundForward | kCaptureInboundInject;
+
+} // namespace
 
 WinDivert::WinDivert(boost::asio::any_io_executor executor, std::string name, WinDivertRouteCallback& callback)
     : _Executor(std::move(executor)), _Name(std::move(name)), _RouteCallback(callback) {}
@@ -53,6 +64,9 @@ auto WinDivert::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
   _ReadObjectHandle.emplace(_Executor, _ReadEvent);
   _WriteObjectHandle.emplace(_Executor, _WriteEvent);
 
+  _PcapWriter =
+      PcapNgWriter::OpenFromEnv(L"GREATHOLE_WINDIVERT_PCAP", L"GREATHOLE_WINDIVERT_PCAP_MASK", kDefaultCaptureMask);
+
   BOOST_LOG_TRIVIAL(info) << GetName() << ": Started successfully";
   co_return ErrorCode{};
 }
@@ -80,6 +94,8 @@ auto WinDivert::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
   }
 
   co_await _PipielineUsageCounter.WaitPipeline();
+
+  _PcapWriter.reset();
 
   if (_ReadEvent != nullptr) {
     CloseHandle(_ReadEvent);
@@ -141,6 +157,11 @@ auto WinDivert::Read(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<E
     winPacket._Length = recvLen;
     auto route = _RouteCallback.WinDivertRouteOutbound(winPacket);
     if (route == WinDivertRouteCallback::Result::Bypass) {
+      if (_PcapWriter.has_value()) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
+        _PcapWriter->WritePacket(winPacket.Data(), addr.Network.IfIdx, PcapNgWriter::Direction::kOutbound,
+                                 "Outbound [Bypass]", kCaptureOutboundBypass);
+      }
       UINT sendLen = 0;
       // FIXME: WinDivertSendEx may block
       if (WinDivertSendEx(_WinDivertHandle, winPacket.Data().data(), static_cast<UINT>(winPacket.Data().size()),
@@ -150,10 +171,20 @@ auto WinDivert::Read(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<E
       }
       continue;
     } else if (route == WinDivertRouteCallback::Result::Discard) {
+      if (_PcapWriter.has_value()) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
+        _PcapWriter->WritePacket(winPacket.Data(), addr.Network.IfIdx, PcapNgWriter::Direction::kOutbound,
+                                 "Outbound [Discard]", kCaptureOutboundDiscard);
+      }
       BOOST_LOG_TRIVIAL(info) << GetName() << ": Read packet size=" << winPacket.Data().size() << " Discarded";
       continue;
     } else {
       WinDivertHelperCalcChecksums(winPacket.Data().data(), static_cast<UINT>(winPacket.DataSize()), &addr, 0);
+      if (_PcapWriter.has_value()) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
+        _PcapWriter->WritePacket(winPacket.Data(), addr.Network.IfIdx, PcapNgWriter::Direction::kOutbound,
+                                 "Outbound [Forward]", kCaptureOutboundForward);
+      }
       packet = std::move(winPacket);
       co_return ErrorCode{};
     }
@@ -172,8 +203,17 @@ auto WinDivert::Write(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<
 
   auto interfaceIndex = _RouteCallback.WinDivertRouteInbound(packet);
   if (!interfaceIndex.has_value()) {
+    if (_PcapWriter.has_value()) {
+      _PcapWriter->WritePacket(packet.Data(), 0, PcapNgWriter::Direction::kInbound, "Inbound [Discard]",
+                               kCaptureInboundDiscard);
+    }
     BOOST_LOG_TRIVIAL(warning) << GetName() << ": Cannot route packet inbound, discarded";
     co_return Error(AppMinorErrorCategory::kSourceIpMismatch);
+  }
+
+  if (_PcapWriter.has_value()) {
+    _PcapWriter->WritePacket(packet.Data(), interfaceIndex.value(), PcapNgWriter::Direction::kInbound,
+                             "Inbound [Inject]", kCaptureInboundInject);
   }
 
   WINDIVERT_ADDRESS addr = {};

@@ -26,6 +26,7 @@ foreach(suffix "" "-asan")
   if(WIN32)
     list(APPEND core_sources
       windows/EndpointWinDivert.cpp
+      windows/PcapNgWriter.cpp
     )
   else()
     list(APPEND core_sources
