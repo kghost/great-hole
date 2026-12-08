@@ -15,6 +15,8 @@
 
 namespace gh {
 
+ServiceBase::~ServiceBase() { assert(!_Service.has_value() && "ServiceBase destroyed while still running"); }
+
 auto ServiceBase::Start() -> Omni::Fiber::Coroutine<ErrorCode> {
   assert(_State == State::kNone);
   _State = State::kPreStart;
@@ -24,8 +26,6 @@ auto ServiceBase::Start() -> Omni::Fiber::Coroutine<ErrorCode> {
   _Service.value()._Fiber =
       fiber.Spawn(std::format("Service:{:s}@{:p}", GetName(), static_cast<const void*>(this)),
                   [this, &errStart]() -> Omni::Fiber::Coroutine<void> {
-                    auto self = shared_from_this(); // Hold me to prevent this from releasing.
-                    assert(self && self.get() == this && "failed to dynamic cast shared_from_this");
                     assert(_State == State::kPreStart);
                     _State = State::kStarting;
                     BOOST_LOG_TRIVIAL(info) << GetName() << " starting";

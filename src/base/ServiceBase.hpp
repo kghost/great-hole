@@ -14,10 +14,10 @@
 
 namespace gh {
 
-class ServiceBase : public std::enable_shared_from_this<ServiceBase>, virtual public Service {
+class ServiceBase : virtual public Service {
 public:
   explicit ServiceBase() = default;
-  ~ServiceBase() override = default;
+  ~ServiceBase() override;
 
   ServiceBase(const ServiceBase&) = delete;
   auto operator=(const ServiceBase&) -> ServiceBase& = delete;

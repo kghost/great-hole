@@ -26,6 +26,9 @@ The lifecycle is controlled by the `Stop()` method, which performs the following
 3. Awaits the `_StopError` event to retrieve the `DoGracefulStop()` return value.
 4. Resets the `_Service` context and transitions the state back to `kNone` to allow restarting.
 
+### Ownership & Destruction Invariant
+`ServiceBase` intentionally does **not** inherit `std::enable_shared_from_this` and does not require `std::shared_ptr` ownership—subclasses can be owned by `std::unique_ptr`, `std::shared_ptr`, or direct member/stack storage. Because `OmniFiber` enforces structured parent-child concurrency, the owner fiber must call `Stop()` to join `_Fiber` before destroying the service; `~ServiceBase()` asserts `!_Service.has_value()` in debug builds to catch premature destruction.
+
 ---
 
 ## 2. Zero-Overhead `StateMachine` Design

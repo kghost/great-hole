@@ -63,3 +63,31 @@ TEST(ServiceBaseTest, StopReentrantAfterWaitService) {
   RunEventLoop(io);
   EXPECT_TRUE(testPassed);
 }
+
+TEST(ServiceBaseTest, WorksWithoutSharedPtrOwnership) {
+  boost::asio::io_context io;
+  Omni::Fiber::AsioExecutor executor(io.get_executor());
+  Omni::Fiber::Manager manager(executor);
+
+  bool testPassed = false;
+
+  manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
+    auto uniqueService = std::make_unique<MockService>();
+    EXPECT_FALSE(co_await uniqueService->Start());
+    EXPECT_EQ(uniqueService->GetState(), ServiceBase::State::kRunning);
+    EXPECT_FALSE(co_await uniqueService->Stop());
+    EXPECT_EQ(uniqueService->GetState(), ServiceBase::State::kNone);
+
+    MockService stackService;
+    EXPECT_FALSE(co_await stackService.Start());
+    EXPECT_EQ(stackService.GetState(), ServiceBase::State::kRunning);
+    EXPECT_FALSE(co_await stackService.Stop());
+    EXPECT_EQ(stackService.GetState(), ServiceBase::State::kNone);
+
+    testPassed = true;
+    co_return;
+  });
+
+  RunEventLoop(io);
+  EXPECT_TRUE(testPassed);
+}
