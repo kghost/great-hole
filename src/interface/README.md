@@ -17,9 +17,9 @@ target_link_libraries(your_target PRIVATE great-hole-interface)
 
 ### Windows DLL Symbol Visibility
 
-On Windows (`_WIN32`), `Interface.hpp` controls symbol visibility for `CreatePlatform` via `GREAT_HOLE_INTERFACE_API`:
-- Consumers linking against the platform DLL include `Interface.hpp` normally (imports `CreatePlatform` via `__declspec(dllimport)`).
-- The platform DLL implementation target (e.g., `great-hole-windows`) defines `GREAT_HOLE_WINDOWS_BUILD_DLL` as a private compile definition to export `CreatePlatform` via `__declspec(dllexport)`.
+On Windows (`_WIN32`), `Interface.hpp` controls symbol visibility for `CreatePlatform` and `PlatformInterface::GetVersion` via `GREAT_HOLE_INTERFACE_API`:
+- Consumers linking against the platform DLL include `Interface.hpp` normally (imports `CreatePlatform` and `PlatformInterface::GetVersion` via `__declspec(dllimport)`).
+- The platform DLL implementation target (e.g., `great-hole-windows`) defines `GREAT_HOLE_WINDOWS_BUILD_DLL` as a private compile definition to export `CreatePlatform` and `PlatformInterface::GetVersion` via `__declspec(dllexport)`.
 
 ---
 

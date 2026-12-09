@@ -45,7 +45,7 @@ public:
   PlatformInterface(PlatformInterface&&) = delete;
   auto operator=(PlatformInterface&&) -> PlatformInterface& = delete;
 
-  static auto GetVersion() -> std::string;
+  GREAT_HOLE_INTERFACE_API static auto GetVersion() -> std::string;
 
   virtual auto StartEngine() -> std::error_code = 0;
   virtual auto StopEngine() -> std::error_code = 0;

@@ -212,6 +212,7 @@ void PlatformImpl::JoinThread() {
 }
 
 auto PlatformImpl::StartEngine() -> std::error_code {
+  BOOST_LOG_TRIVIAL(info) << "Starting GreatHole engine, version: " << GetVersion();
   std::promise<ErrorCode> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([this, &promise](auto& context) -> Omni::Fiber::Coroutine<void> {

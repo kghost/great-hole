@@ -34,6 +34,10 @@ foreach(suffix "" "-asan")
     ${CMAKE_CURRENT_BINARY_DIR}
   )
 
+  if(WIN32)
+    target_compile_definitions(${target} PRIVATE GREAT_HOLE_WINDOWS_BUILD_DLL)
+  endif()
+
   if(suffix STREQUAL "-asan")
     target_compile_options(${target} PRIVATE -fsanitize=address)
     target_link_options(${target} PRIVATE -fsanitize=address)
