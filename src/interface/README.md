@@ -98,7 +98,7 @@ On `_WIN32`, `PlatformInterface` inherits from `PlatformInterfaceWin32`, adding 
 ### Adapter DNS Overrides & Component Logging
 
 - **`OverrideDnsServers(InterfaceLuid interfaceLuid, const std::vector<IpAddress>& dnsServers) -> std::expected<void, std::string>`**: Overrides DNS servers on the network adapter identified by its 64-bit `InterfaceLuid`, preserving original settings for restoration.
-- **`RestoreDnsServers(InterfaceLuid interfaceLuid) -> std::expected<void, std::string>`**: Restores previously overridden DNS servers on the specified adapter.
+- **`RestoreDnsServers(InterfaceLuid interfaceLuid) -> std::expected<void, std::string>`**: Restores previously overridden DNS servers on the specified adapter. Any remaining overrides with preserved original settings are also automatically restored when `StopEngine()` runs or when the `PlatformInterface` instance is destroyed.
 - **`SetProcessTreeTrackerLogLevel(LogLevel level)`** / **`SetFlowTrackerLogLevel(LogLevel level)`** / **`SetPolicySelectorLogLevel(LogLevel level)`**: Sets fine-grained log levels for individual Windows policy engine components.
 
 ---
