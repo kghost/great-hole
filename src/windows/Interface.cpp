@@ -12,6 +12,7 @@
 #include <boost/asio.hpp>
 
 #include "Asio.hpp"
+#include "BlockingCall.hpp"
 #include "Coroutine.hpp"
 #include "DnsForwarder.hpp"
 #include "ErrorCode.hpp"
@@ -22,8 +23,10 @@
 #include "Manager.hpp"
 #include "PolicyEngine.hpp"
 #include "RoutingModeWinDivert.hpp"
+#include "Strings.hpp"
 #include "VpnClient.hpp"
 #include "VpnSplitRule.hpp"
+#include "WfpInspector.hpp"
 #include "WinDivertDriver.hpp"
 
 namespace gh::Interface {
@@ -73,6 +76,10 @@ public:
   auto OverrideDnsServers(InterfaceLuid interfaceLuid, const std::vector<IpAddress>& dnsServers)
       -> std::expected<void, std::string> override;
   auto RestoreDnsServers(InterfaceLuid interfaceLuid) -> std::expected<void, std::string> override;
+
+  // WFP Diagnostics & Service Control
+  auto GetWfpCallouts(bool includeAll) -> std::expected<std::vector<WfpCalloutInfo>, std::string> override;
+  auto StopService(const std::string& serviceName) -> std::expected<void, std::string> override;
 
   // Logging Interface
   void SetLogLevel(LogLevel level) override;
@@ -556,6 +563,44 @@ auto PlatformImpl::RestoreDnsServers(InterfaceLuid interfaceLuid) -> std::expect
   auto future = promise.get_future();
   _TaskQueue.Push([&promise, interfaceLuid](auto& context) -> Omni::Fiber::Coroutine<void> {
     promise.set_value(context.InterfaceMonitor->RestoreDnsServers(interfaceLuid));
+    co_return;
+  });
+  return future.get();
+}
+
+auto PlatformImpl::GetWfpCallouts(bool includeAll) -> std::expected<std::vector<WfpCalloutInfo>, std::string> {
+  std::promise<std::expected<std::vector<WfpCalloutInfo>, std::string>> promise;
+  auto future = promise.get_future();
+  _TaskQueue.Push([this, &promise, includeAll](auto& /*context*/) -> Omni::Fiber::Coroutine<void> {
+    const auto mode = includeAll ? gh::WfpCalloutQueryMode::All : gh::WfpCalloutQueryMode::PotentialConflictsOnly;
+    auto result = co_await gh::RunBlocking(
+        _IoContext.get_executor(),
+        [mode]() -> auto { return gh::EnumerateWfpCallouts(mode); });
+    promise.set_value(std::move(result).transform_error([](const std::error_code& err) -> std::string {
+      return err.message();
+    }));
+    co_return;
+  });
+  return future.get();
+}
+
+auto PlatformImpl::StopService(const std::string& serviceName) -> std::expected<void, std::string> {
+  auto wideName = gh::ToWstring(serviceName);
+  if (!wideName.has_value() || wideName->empty()) {
+    return std::unexpected("Invalid service name");
+  }
+
+  std::promise<std::expected<void, std::string>> promise;
+  auto future = promise.get_future();
+  _TaskQueue.Push([this, &promise, wideName = std::move(*wideName)](auto& /*context*/) -> Omni::Fiber::Coroutine<void> {
+    auto result = co_await gh::RunBlocking(
+        _IoContext.get_executor(),
+        [wideName]() -> auto { return gh::StopWindowsService(wideName); });
+    if (!result.has_value()) {
+      promise.set_value(std::unexpected(result.error().message()));
+      co_return;
+    }
+    promise.set_value({});
     co_return;
   });
   return future.get();

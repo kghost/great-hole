@@ -2,6 +2,7 @@ include(GoogleTest)
 
 add_executable(windows_utils_test
   TestAutoHandle.cpp
+  TestWfpInspector.cpp
   TestWinDivertDriver.cpp
 )
 target_link_libraries(windows_utils_test PRIVATE

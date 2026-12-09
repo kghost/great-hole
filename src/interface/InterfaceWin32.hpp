@@ -59,6 +59,28 @@ struct ProcessInfo {
   std::optional<PolicyRule> Policy;
 };
 
+struct WfpServiceInfo {
+  std::string ServiceName;
+  std::string DisplayName;
+  std::string BinaryPath;
+  std::string State;
+  bool IsKernelDriver{false};
+};
+
+struct WfpCalloutInfo {
+  std::string CalloutKey;
+  std::string CalloutName;
+  std::string CalloutDescription;
+  std::string LayerKey;
+  std::string LayerName;
+  uint32_t ActiveFilterCount{0};
+  std::string ProviderKey;
+  std::string ProviderName;
+  std::string ProviderDescription;
+  std::string ProviderServiceName;
+  std::optional<WfpServiceInfo> Service;
+};
+
 // Interface for the Tunnel Data Plane and Policy Engine
 class PlatformInterfaceWin32 {
 public:
@@ -90,6 +112,11 @@ public:
   virtual auto OverrideDnsServers(InterfaceLuid interfaceLuid, const std::vector<IpAddress>& dnsServers)
       -> std::expected<void, std::string> = 0;
   virtual auto RestoreDnsServers(InterfaceLuid interfaceLuid) -> std::expected<void, std::string> = 0;
+
+  // WFP Diagnostics & Service Control
+  virtual auto GetWfpCallouts(bool includeAll = false)
+      -> std::expected<std::vector<WfpCalloutInfo>, std::string> = 0;
+  virtual auto StopService(const std::string& serviceName) -> std::expected<void, std::string> = 0;
 
   // Logging Interface
   virtual void SetProcessTreeTrackerLogLevel(LogLevel level) = 0;

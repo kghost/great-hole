@@ -12,6 +12,7 @@ foreach(suffix "" "-asan")
     AutoHandle.cpp
     Process.cpp
     Strings.cpp
+    WfpInspector.cpp
     WinDivertDriver.cpp
   )
 
@@ -22,6 +23,7 @@ foreach(suffix "" "-asan")
   )
   target_link_libraries(${target} PRIVATE
     advapi32
+    fwpuclnt
   )
 
   if(suffix STREQUAL "-asan")
@@ -29,6 +31,8 @@ foreach(suffix "" "-asan")
     target_link_options(${target} PRIVATE -fsanitize=address)
   endif()
 endforeach()
+
+add_subdirectory(tools)
 
 if(BUILD_TESTING)
   add_subdirectory(tests)
