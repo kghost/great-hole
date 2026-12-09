@@ -106,6 +106,27 @@ auto IsOutboundConflictLayer(const GUID& layerKey) noexcept -> bool {
   return false;
 }
 
+auto IsWhitelistedCalloutKey(const GUID& calloutKey) noexcept -> bool {
+  // Known non-conflicting built-in callouts (e.g., Windows Defender inspection/callout keys
+  // that do not include "Microsoft" in their provider/callout display names).
+  static constexpr std::array<GUID, 4> kWhitelistedCalloutKeys = {{
+      // windefend_datagram_v4 {B2D11C73-B4EF-47D1-B665-58E6BA9FE200}
+      {0xB2D11C73, 0xB4EF, 0x47D1, {0xB6, 0x65, 0x58, 0xE6, 0xBA, 0x9F, 0xE2, 0x00}},
+      // windefend_datagram_v6 {80CECE9D-0B53-4672-AC43-4524416C0353}
+      {0x80CECE9D, 0x0B53, 0x4672, {0xAC, 0x43, 0x45, 0x24, 0x41, 0x6C, 0x03, 0x53}},
+      // windefend_stream_v4 {D67B238D-D80C-4BA7-96DF-4A0C83464FA7}
+      {0xD67B238D, 0xD80C, 0x4BA7, {0x96, 0xDF, 0x4A, 0x0C, 0x83, 0x46, 0x4F, 0xA7}},
+      // windefend_stream_v6 {36D4CF95-FD3A-4BB8-90A9-FFDB3749237F}
+      {0x36D4CF95, 0xFD3A, 0x4BB8, {0x90, 0xA9, 0xFF, 0xDB, 0x37, 0x49, 0x23, 0x7F}},
+  }};
+  for (const auto& candidate : kWhitelistedCalloutKeys) {
+    if (std::memcmp(&calloutKey, &candidate, sizeof(GUID)) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 auto IsExcludedBuiltInOrOwnCallout(const Interface::WfpCalloutInfo& entry) -> bool {
   return ContainsCaseInsensitive(entry.ProviderName, "Microsoft") ||
          ContainsCaseInsensitive(entry.CalloutName, "Microsoft") ||
@@ -454,7 +475,8 @@ auto EnumerateWfpCallouts(WfpCalloutQueryMode mode)
       }
 
       if (mode == WfpCalloutQueryMode::PotentialConflictsOnly) {
-        if (counts.TerminatingCount == 0 || !IsOutboundConflictLayer(callout->applicableLayer)) {
+        if (counts.TerminatingCount == 0 || !IsOutboundConflictLayer(callout->applicableLayer) ||
+            IsWhitelistedCalloutKey(callout->calloutKey)) {
           continue;
         }
       }
