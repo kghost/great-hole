@@ -76,12 +76,6 @@ auto main(int argc, char* argv[]) -> int {
     if (!entry.ProviderServiceName.empty()) {
       std::cout << "Service Name:   " << entry.ProviderServiceName << "\n";
     }
-    if (entry.Service.has_value()) {
-      std::cout << "  SCM Type:     " << (entry.Service->IsKernelDriver ? "Kernel Driver" : "User-Mode Service")
-                << "\n"
-                << "  SCM State:    " << entry.Service->State << "\n"
-                << "  Binary Path:  " << entry.Service->BinaryPath << "\n";
-    }
     std::cout << "------------------------------------------------------------\n";
   }
 

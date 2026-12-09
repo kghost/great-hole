@@ -8,7 +8,8 @@ The Windows Utilities module provides shared helper classes and utility function
 - **Process Utilities (`Process.hpp`)**: Safe wrappers for querying process details, sequence numbers, parent process IDs, and process image paths.
 - **String Utilities (`Strings.hpp`)**: Conversion utilities between UTF-8 `std::string` and UTF-16 `std::wstring`.
 - **WinDivert Driver Utilities (`WinDivertDriver.hpp`)**: Helpers (`StopAndDeleteService`, `UnloadWinDivertDriver`) to stop and delete the `WinDivert` kernel driver service via the Service Control Manager so `WinDivert64.sys` / `WinDivert32.sys` is unloaded on exit.
-- **WFP Inspector (`WfpInspector.hpp`, `tools/WfpListTool.cpp`)**: Enumerates registered Windows Filtering Platform (WFP) callouts (`PotentialConflictsOnly` by default or `All`), owning providers, active filter counts, and associated SCM services/kernel drivers (`EnumerateWfpCallouts`), stops conflicting services (`StopWindowsService`), and provides the standalone `wfp-list` CLI tool.
+- **WFP Inspector (`WfpInspector.hpp`, `tools/WfpListTool.cpp`)**: Enumerates registered Windows Filtering Platform (WFP) callouts (`PotentialConflictsOnly` by default or `All`), owning providers, and active filter counts (`EnumerateWfpCallouts`), plus the standalone `wfp-list` CLI tool.
+- **Windows Service Control (`WindowsService.hpp`)**: Helpers (`QueryWindowsService`, `StopWindowsService`) to query and stop a Windows service or kernel driver via the Service Control Manager without deleting it.
 
 ## Usage Example
 

@@ -59,11 +59,22 @@ struct ProcessInfo {
   std::optional<PolicyRule> Policy;
 };
 
-struct WfpServiceInfo {
+enum class ServiceState : uint8_t {
+  Unknown,
+  Stopped,
+  StartPending,
+  StopPending,
+  Running,
+  ContinuePending,
+  PausePending,
+  Paused,
+};
+
+struct WindowsServiceInfo {
   std::string ServiceName;
   std::string DisplayName;
   std::string BinaryPath;
-  std::string State;
+  ServiceState State{ServiceState::Unknown};
   bool IsKernelDriver{false};
 };
 
@@ -78,7 +89,6 @@ struct WfpCalloutInfo {
   std::string ProviderName;
   std::string ProviderDescription;
   std::string ProviderServiceName;
-  std::optional<WfpServiceInfo> Service;
 };
 
 // Interface for the Tunnel Data Plane and Policy Engine
@@ -116,6 +126,8 @@ public:
   // WFP Diagnostics & Service Control
   virtual auto GetWfpCallouts(bool includeAll = false)
       -> std::expected<std::vector<WfpCalloutInfo>, std::string> = 0;
+  virtual auto QueryService(const std::string& serviceName)
+      -> std::expected<WindowsServiceInfo, std::string> = 0;
   virtual auto StopService(const std::string& serviceName) -> std::expected<void, std::string> = 0;
 
   // Logging Interface

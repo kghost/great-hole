@@ -14,6 +14,7 @@ foreach(suffix "" "-asan")
     Strings.cpp
     WfpInspector.cpp
     WinDivertDriver.cpp
+    WindowsService.cpp
   )
 
   add_library(${target} STATIC ${sources})

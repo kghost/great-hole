@@ -36,11 +36,5 @@ TEST(WfpInspectorTest, EnumerateWfpCalloutsHandlesPrivilegeCleanly) {
   }
 }
 
-TEST(WfpInspectorTest, StopWindowsServiceRejectsEmptyName) {
-  auto result = StopWindowsService(L"");
-  EXPECT_FALSE(result.has_value());
-  EXPECT_EQ(result.error(), std::make_error_code(std::errc::invalid_argument));
-}
-
 } // namespace
 } // namespace gh

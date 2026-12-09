@@ -28,6 +28,7 @@
 #include "VpnSplitRule.hpp"
 #include "WfpInspector.hpp"
 #include "WinDivertDriver.hpp"
+#include "WindowsService.hpp"
 
 namespace gh::Interface {
 
@@ -79,6 +80,7 @@ public:
 
   // WFP Diagnostics & Service Control
   auto GetWfpCallouts(bool includeAll) -> std::expected<std::vector<WfpCalloutInfo>, std::string> override;
+  auto QueryService(const std::string& serviceName) -> std::expected<WindowsServiceInfo, std::string> override;
   auto StopService(const std::string& serviceName) -> std::expected<void, std::string> override;
 
   // Logging Interface
@@ -576,6 +578,26 @@ auto PlatformImpl::GetWfpCallouts(bool includeAll) -> std::expected<std::vector<
     auto result = co_await gh::RunBlocking(
         _IoContext.get_executor(),
         [mode]() -> auto { return gh::EnumerateWfpCallouts(mode); });
+    promise.set_value(std::move(result).transform_error([](const std::error_code& err) -> std::string {
+      return err.message();
+    }));
+    co_return;
+  });
+  return future.get();
+}
+
+auto PlatformImpl::QueryService(const std::string& serviceName) -> std::expected<WindowsServiceInfo, std::string> {
+  auto wideName = gh::ToWstring(serviceName);
+  if (!wideName.has_value() || wideName->empty()) {
+    return std::unexpected("Invalid service name");
+  }
+
+  std::promise<std::expected<WindowsServiceInfo, std::string>> promise;
+  auto future = promise.get_future();
+  _TaskQueue.Push([this, &promise, wideName = std::move(*wideName)](auto& /*context*/) -> Omni::Fiber::Coroutine<void> {
+    auto result = co_await gh::RunBlocking(
+        _IoContext.get_executor(),
+        [wideName]() -> auto { return gh::QueryWindowsService(wideName); });
     promise.set_value(std::move(result).transform_error([](const std::error_code& err) -> std::string {
       return err.message();
     }));
