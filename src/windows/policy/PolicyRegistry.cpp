@@ -61,6 +61,13 @@ auto PolicyActionToString(const PolicyRule::RoutingAction& action) -> std::strin
                             return "VpnSplit[Invalid]";
                           }
                         },
+                        [](const PolicyRule::DnsForwardRoute& route) -> std::string {
+                          if (route.Listener.lock()) {
+                            return "DnsForward";
+                          } else {
+                            return "DnsForward[Invalid]";
+                          }
+                        },
                     },
                     action);
 }

@@ -248,6 +248,113 @@ TEST_F(TestPolicySelector, VpnSplitRouteResolvesTunnelAndDnsCallbacksAndFallsBac
   EXPECT_TRUE(testDone);
 }
 
+TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
+  class MockDnsCacheCallback : public VpnSplitRule::Callback {
+  public:
+    MockDnsCacheCallback(std::weak_ptr<dns::DnsEndpointListener> listener,
+                         Interface::PolicyRule::RoutingAction dohAction)
+        : _Listener(std::move(listener)), _DohAction(std::move(dohAction)) {}
+
+    [[nodiscard]] auto Resolve(const ConnectionTracker::ConnectionKey& key) const
+        -> std::optional<Interface::PolicyRule::RoutingAction> override {
+      if (const auto* udp = std::get_if<ConnectionTracker::Ip4UdpKey>(&key)) {
+        if (udp->RemotePort == 53) {
+          return Interface::PolicyRule::DnsForwardRoute{.Listener = _Listener};
+        }
+        if (udp->RemotePort == 443) {
+          return _DohAction;
+        }
+      } else if (const auto* tcp = std::get_if<ConnectionTracker::Ip4TcpKey>(&key)) {
+        if (tcp->RemotePort == 443 || tcp->RemotePort == 853) {
+          return _DohAction;
+        }
+      }
+      return std::nullopt;
+    }
+
+  private:
+    std::weak_ptr<dns::DnsEndpointListener> _Listener;
+    Interface::PolicyRule::RoutingAction _DohAction;
+  };
+
+  boost::asio::io_context ioContext;
+  Omni::Fiber::AsioExecutor executor(ioContext.get_executor());
+  Omni::Fiber::Manager manager(executor);
+
+  auto vpnSplitRule = std::make_shared<VpnSplitRule>();
+  auto dnsCacheSplitRule = std::make_shared<VpnSplitRule>();
+  auto listenerSentinel = std::make_shared<int>(1);
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  std::shared_ptr<dns::DnsEndpointListener> dnsListener(
+      listenerSentinel, reinterpret_cast<dns::DnsEndpointListener*>(listenerSentinel.get()));
+  auto session = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "vpn-doh-endpoint");
+
+  MockDnsCacheCallback dnsCallback(dnsListener, PolicyRule::EndpointRoute{session});
+  dnsCacheSplitRule->AddCallback(dnsCallback);
+
+  PolicyRegistry reg;
+  boost::asio::any_io_executor asioExecutor = ioContext.get_executor();
+  PolicySelector selector(asioExecutor, reg, vpnSplitRule);
+
+  const auto localIp = boost::asio::ip::make_address("192.168.1.10").to_v4();
+  const auto remoteIp = boost::asio::ip::make_address("1.1.1.1").to_v4();
+  const DWORD dnsCachePid = 5353;
+
+  bool testDone = false;
+  manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
+    const auto& node =
+        selector.GetProcessTreeTracker().AddProcess(3001, 0, dnsCachePid, "C:\\Windows\\System32\\svchost.exe");
+    auto regRes = selector.GetProcessTreeTracker().RegisterProcessPolicy(
+        node.ProcessSequence,
+        PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = dnsCacheSplitRule},
+                   .Scope = PolicyScope::SingleProcess});
+    EXPECT_TRUE(regRes.has_value());
+
+    // 1. UDP:53 -> DnsForwardRoute
+    ConnectionTracker::Ip4UdpKey dnsKey{
+        .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 51000, .RemotePort = 53};
+    co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dnsKey).value(), node.ProcessId);
+    auto resolvedDns = selector.ResolvePolicy(dnsKey);
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DnsForwardRoute>(resolvedDns));
+    if (std::holds_alternative<Interface::PolicyRule::DnsForwardRoute>(resolvedDns)) {
+      EXPECT_EQ(std::get<Interface::PolicyRule::DnsForwardRoute>(resolvedDns).Listener.lock(), dnsListener);
+    }
+
+    // 2. TCP:443 (DoH) -> EndpointRoute
+    ConnectionTracker::Ip4TcpKey dohTcpKey{
+        .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 51001, .RemotePort = 443};
+    co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dohTcpKey).value(),
+                                                         node.ProcessId);
+    auto resolvedDohTcp = selector.ResolvePolicy(dohTcpKey);
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::EndpointRoute>(resolvedDohTcp));
+    if (std::holds_alternative<Interface::PolicyRule::EndpointRoute>(resolvedDohTcp)) {
+      EXPECT_EQ(std::get<Interface::PolicyRule::EndpointRoute>(resolvedDohTcp).Endpoint.lock(), session);
+    }
+
+    // 3. UDP:443 (DoH/QUIC) -> EndpointRoute
+    ConnectionTracker::Ip4UdpKey dohUdpKey{
+        .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 51002, .RemotePort = 443};
+    co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dohUdpKey).value(),
+                                                         node.ProcessId);
+    auto resolvedDohUdp = selector.ResolvePolicy(dohUdpKey);
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::EndpointRoute>(resolvedDohUdp));
+
+    // 4. Other port -> ByPassRoute
+    ConnectionTracker::Ip4UdpKey otherKey{
+        .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 51003, .RemotePort = 123};
+    co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(otherKey).value(), node.ProcessId);
+    auto resolvedOther = selector.ResolvePolicy(otherKey);
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(resolvedOther));
+
+    testDone = true;
+    co_return;
+  });
+
+  ioContext.restart();
+  ioContext.run();
+  EXPECT_TRUE(testDone);
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

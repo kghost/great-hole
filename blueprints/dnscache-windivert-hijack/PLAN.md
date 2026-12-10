@@ -14,7 +14,7 @@ flowchart TD
         DnsEp["DnsEndpointListener<br/>(gh::Endpoint + DnsListenerBase + VpnSplitRule::Callback)<br/>Owned in DnsForwarder::_Listeners"]
         DnsCacheProc -->|"PolicyRule::VpnSplitRoute"| DnsSplitRule
         DnsSplitRule --> DnsEp
-        DnsEp -->|"UDP:53"| ActHijack["PolicyRule::DnsForwardRoute{weak_ptr<Endpoint>}"]
+        DnsEp -->|"UDP:53"| ActHijack["PolicyRule::DnsForwardRoute{weak_ptr<DnsEndpointListener>}"]
         DnsEp -->|"TCP/UDP:443, TCP:853"| ActDoh["DohAction:<br/>ByPassRoute | DiscardRoute | EndpointRoute"]
         DnsEp -->|"Other"| ActBypass["ByPassRoute"]
     end
@@ -81,14 +81,14 @@ Each step is designed to be independently buildable, unit-tested, and reviewed b
 
 ### Step 3: Public Policy Types (`src/interface`, `src/windows/policy`)
 
-- [ ] **`src/interface/InterfaceCommonTypes.hpp`**:
-  - Forward-declare `class Endpoint;` in `namespace gh`.
-  - Add `struct DnsForwardRoute { std::weak_ptr<Endpoint> Endpoint; };` to `PolicyRule` and `PolicyRule::RoutingAction`.
+- [x] **`src/interface/InterfaceCommonTypes.hpp`**:
+  - Forward-declare `class DnsEndpointListener;` in `namespace gh::dns`.
+  - Add `struct DnsForwardRoute { std::weak_ptr<dns::DnsEndpointListener> Listener; };` to `PolicyRule` and `PolicyRule::RoutingAction`.
   - Add `PolicyRule::RoutingAction DohAction = PolicyRule::ByPassRoute{};` to `DnsForwarderConfiguration`.
-- [ ] **Upper-application policy installation**:
+- [x] **Upper-application policy installation**:
   - Expect the upper application to query `QueryService("Dnscache")` (for `ProcessId`) and install the `dnscache` policy on the corresponding `ProcessSequence` (no hardcoded `Dnscache` lookup or restart tracking in `ProcessTreeTracker`; restart tracking is deferred to `../todo/dnscache-restart-tracking/README.md`).
   - _(No changes needed in `PolicySelector::ResolvePolicy` — it already resolves `PolicyRule::VpnSplitRoute`!)_
-- [ ] **Verify**: Extend `TestPolicySelector` to verify that a process registered with `VpnSplitRoute{dnsCacheSplitRule}` resolves `UDP:53` -> `DnsForwardRoute` and DoH ports -> configured `DohAction`.
+- [x] **Verify**: Extend `TestPolicySelector` to verify that a process registered with `VpnSplitRoute{dnsCacheSplitRule}` resolves `UDP:53` -> `DnsForwardRoute` and DoH ports -> configured `DohAction`.
 
 ---
 

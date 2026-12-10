@@ -127,6 +127,7 @@ A `PolicyRule` combines a `PolicyScope` (`SingleProcess` or `ProcessSubtree`) wi
 - `PolicyRule::DiscardRoute`: Drop matching traffic.
 - `PolicyRule::EndpointRoute`: Route traffic through a specific `VpnEndpoint`.
 - `PolicyRule::VpnSplitRoute`: Route using internal per-port split rules (`std::weak_ptr<gh::VpnSplitRule>`).
+- `PolicyRule::DnsForwardRoute`: Forward matching DNS packets to a `gh::dns::DnsEndpointListener` (`std::weak_ptr<gh::dns::DnsEndpointListener>`).
 
 ### Traffic Statistics
 - `TrafficStats`: Tracks `ForwardBytes`, `BackwardBytes`, `ForwardPackets`, `BackwardPackets`, with helper mutators `OnForward(uint64_t bytes)` and `OnBackword(uint64_t bytes)` (and `+` / `+=` operators).

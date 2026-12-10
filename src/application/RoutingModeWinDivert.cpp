@@ -105,6 +105,9 @@ auto RoutingModeWinDivert::SelectOutput(const ConnectionTracker::ConnectionKey& 
                [](const Interface::PolicyRule::VpnSplitRoute&) -> std::optional<Action> {
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
                },
+               [](const Interface::PolicyRule::DnsForwardRoute&) -> std::optional<Action> {
+                 return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
+               },
                [&](const Interface::PolicyRule::EndpointRoute& route) -> std::optional<Action> {
                  if (auto session = route.Endpoint.lock()) {
                    return std::visit(

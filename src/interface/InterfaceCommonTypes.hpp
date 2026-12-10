@@ -12,6 +12,10 @@
 
 namespace gh {
 
+namespace dns {
+class DnsEndpointListener;
+}
+
 class VpnSplitRule;
 class VpnClientSession;
 
@@ -107,8 +111,11 @@ struct PolicyRule {
   struct VpnSplitRoute {
     std::weak_ptr<VpnSplitRule> Rules;
   };
+  struct DnsForwardRoute {
+    std::weak_ptr<dns::DnsEndpointListener> Listener;
+  };
 
-  using RoutingAction = std::variant<ByPassRoute, DiscardRoute, EndpointRoute, VpnSplitRoute>;
+  using RoutingAction = std::variant<ByPassRoute, DiscardRoute, EndpointRoute, VpnSplitRoute, DnsForwardRoute>;
 
   RoutingAction Action;
   PolicyScope Scope = PolicyScope::SingleProcess;
@@ -136,6 +143,7 @@ struct DnsForwarderConfiguration {
   std::unordered_map<std::string, DnsUpstreamConfiguration> Upstreams;
   std::optional<std::string> DefaultRoute;
   std::unordered_map<std::string, std::string> Routes;
+  PolicyRule::RoutingAction DohAction = PolicyRule::ByPassRoute{};
 };
 
 class DnsForwarderCallbacks {

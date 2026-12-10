@@ -70,4 +70,7 @@ TEST_F(TestPolicyRegistry, PolicyRuleToStringFormat) {
   PolicyRule validSplitRule{.Action = PolicyRule::VpnSplitRoute{.Rules = splitRule},
                             .Scope = PolicyScope::ProcessSubtree};
   EXPECT_EQ(PolicyRuleToString(validSplitRule), "Rule(Action=VpnSplit, Scope=ProcessSubtree)");
+
+  PolicyRule invalidDnsRule{.Action = PolicyRule::DnsForwardRoute{}, .Scope = PolicyScope::SingleProcess};
+  EXPECT_EQ(PolicyRuleToString(invalidDnsRule), "Rule(Action=DnsForward[Invalid], Scope=SingleProcess)");
 }
