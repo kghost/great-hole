@@ -4,9 +4,7 @@
 #include <string>
 #include <unordered_map>
 
-#include <windows.h>
-
-#include "InterfaceWin32.hpp"
+#include "InterfaceCommonTypes.hpp"
 
 namespace gh::policy {
 

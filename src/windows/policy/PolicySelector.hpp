@@ -4,7 +4,6 @@
 
 #include "ConnectionTracker.hpp"
 #include "FlowTracker.hpp"
-#include "InterfaceWin32.hpp"
 #include "Logger.hpp"
 #include "ProcessTreeTracker.hpp"
 #include "RoutingMode.hpp"
@@ -14,7 +13,7 @@ namespace gh::policy {
 
 class PolicySelector : public VpnPolicyResolverCallback {
 public:
-  explicit PolicySelector(boost::asio::any_io_executor& executor, PolicyRegistry& registry,
+  explicit PolicySelector(boost::asio::any_io_executor& executor, const PolicyRegistry& registry,
                           std::weak_ptr<VpnSplitRule> vpnSplitRule);
   ~PolicySelector() override = default;
 
@@ -34,7 +33,5 @@ private:
   std::shared_ptr<ProcessTreeTracker> _TreeTracker;
   gh::base::ComponentLogger _Logger{boost::log::keywords::channel = "PolicySelector"};
 };
-
-[[nodiscard]] auto ToFlowConnection(const ConnectionTracker::ConnectionKey& key) -> Interface::FlowConnection;
 
 } // namespace gh::policy

@@ -26,7 +26,6 @@ public:
 
   auto GetName() const -> std::string override { return "PolicyEngine"; }
 
-  [[nodiscard]] auto GetPolicyRegistry() -> PolicyRegistry& { return _Registry; }
   [[nodiscard]] auto GetPolicySelector() -> PolicySelector& { return _Selector; }
 
   void ClearPathRegistry();

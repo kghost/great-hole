@@ -5,14 +5,11 @@
 #include <boost/log/sources/record_ostream.hpp>
 #include <boost/log/trivial.hpp>
 
-#include <windows.h>
-#include <ws2tcpip.h>
-
 #include "PolicyRegistry.hpp"
 
 namespace gh::policy {
 
-PolicySelector::PolicySelector(boost::asio::any_io_executor& executor, PolicyRegistry& registry,
+PolicySelector::PolicySelector(boost::asio::any_io_executor& executor, const PolicyRegistry& registry,
                                std::weak_ptr<VpnSplitRule> vpnSplitRule)
     : _TreeTracker(std::make_shared<ProcessTreeTracker>(executor, registry, std::move(vpnSplitRule))) {}
 

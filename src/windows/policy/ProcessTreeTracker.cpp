@@ -123,9 +123,9 @@ auto ProcessTreeTracker::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
 
   BuildInitialSnapshot();
 
-  auto result = RegisterProcessPolicy(_CurrentProcess,
-                                      PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = _VpnSplitRule},
-                                                 .Scope = PolicyScope::ProcessSubtree});
+  auto result =
+      RegisterProcessPolicy(_CurrentProcess, PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = _VpnSplitRule},
+                                                        .Scope = PolicyScope::ProcessSubtree});
   assert(result.has_value());
 
   _EtwThread = std::thread([this]() -> void { EtwThreadProc(); });
@@ -423,24 +423,16 @@ auto ProcessTreeTracker::GetAction(Interface::ProcessId process) -> std::optiona
                 << "ProcessTreeTracker: PID " << pid << " Seq not found";
             return std::nullopt;
           }
-          auto parentPid = GetParentProcessId(handle.value());
-          if (!parentPid.has_value()) {
-            BOOST_LOG_SEV(_Logger, boost::log::trivial::warning)
-                << "ProcessTreeTracker: PID " << pid << " Parent PID not found";
-            return std::nullopt;
+          Interface::ProcessSequence parentSeq = 0;
+          if (auto parentPid = GetParentProcessId(handle.value()); parentPid.has_value() && parentPid.value() != pid) {
+            if (auto parentNodeOpt = self(parentPid.value()); parentNodeOpt.has_value()) {
+              parentSeq = parentNodeOpt->get().ProcessSequence;
+            }
           }
 
-          auto parentNodeOpt = self(parentPid.value());
-          if (parentNodeOpt.has_value()) {
-            Interface::ProcessSequence parentSeq = parentNodeOpt->get().ProcessSequence;
-            BOOST_LOG_SEV(_Logger, boost::log::trivial::trace) << "ProcessTreeTracker: Add Process Seq:" << seq.value()
-                                                               << " PID:" << pid << " Parent Seq:" << parentSeq;
-            return AddProcess(seq.value(), parentSeq, pid, GetProcessPath(handle.value()));
-          } else {
-            BOOST_LOG_SEV(_Logger, boost::log::trivial::warning)
-                << "ProcessTreeTracker: PID " << parentPid.value() << " not found";
-            return std::nullopt;
-          }
+          BOOST_LOG_SEV(_Logger, boost::log::trivial::trace)
+              << "ProcessTreeTracker: Add Process Seq:" << seq.value() << " PID:" << pid << " Parent Seq:" << parentSeq;
+          return AddProcess(seq.value(), parentSeq, pid, GetProcessPath(handle.value()));
         });
   };
 
@@ -449,7 +441,7 @@ auto ProcessTreeTracker::GetAction(Interface::ProcessId process) -> std::optiona
     return nodeOpt.value().get().Policy.transform([](auto& policy) -> auto { return policy.Action; });
   }
 
-  return PolicyRule::ByPassRoute{};
+  return std::nullopt;
 }
 
 auto ProcessTreeTracker::GetProcessTree() const -> std::vector<Interface::ProcessInfo> {
@@ -660,6 +652,10 @@ void ProcessTreeTracker::HandleEtwEvent(PEVENT_RECORD record) {
         std::wstring imagePath2W;
         if (parser.try_parse(L"ImageName", imagePath2W)) {
           imagePath2 = ToString(imagePath2W);
+        }
+
+        if (!imagePath.has_value()) {
+          imagePath = imagePath2;
         }
 
         BOOST_LOG_SEV(_Logger, boost::log::trivial::trace)

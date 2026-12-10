@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <memory>
-#include <variant>
 
 #include <boost/asio.hpp>
 #include <gtest/gtest.h>
@@ -9,6 +8,9 @@
 #include <evntrace.h>
 #include <windows.h>
 
+#include "Asio.hpp"
+#include "Coroutine.hpp"
+#include "Manager.hpp"
 #include "PolicyRegistry.hpp"
 #include "Process.hpp"
 #include "ProcessTreeTracker.hpp"
@@ -27,8 +29,21 @@ protected:
       : ioContext(), registry(), tracker(ioContext.get_executor(), registry, std::weak_ptr<VpnSplitRule>{}) {}
 
   void RunPending() {
-    ioContext.restart();
-    ioContext.poll();
+    if (!tracker._TaskQueue.IsEmpty()) {
+      Omni::Fiber::AsioExecutor executor(ioContext.get_executor());
+      Omni::Fiber::Manager manager(executor);
+      manager.SpawnRoot("drain-task-queue", [this]() -> Omni::Fiber::Coroutine<void> {
+        while (!tracker._TaskQueue.IsEmpty()) {
+          co_await tracker._TaskQueue.PopFront()();
+        }
+        co_return;
+      });
+      ioContext.restart();
+      ioContext.run();
+    } else {
+      ioContext.restart();
+      ioContext.poll();
+    }
   }
 
   void CallHandleEtwEvent(PEVENT_RECORD record) { tracker.HandleEtwEvent(record); }
@@ -190,17 +205,25 @@ TEST_F(TestProcessTreeTracker, ExposeProcessTree) {
 
 TEST_F(TestProcessTreeTracker, QueryActionForLiveProcessByOpenProcess) {
   DWORD currentPid = GetCurrentProcessId();
-  HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, currentPid);
-  ASSERT_NE(hProcess, nullptr);
-  auto pathOpt = gh::GetProcessPath(hProcess);
-  CloseHandle(hProcess);
+  HANDLE hCurrent = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, currentPid);
+  ASSERT_NE(hCurrent, nullptr);
+  auto parentPidOpt = gh::GetParentProcessId(hCurrent);
+  CloseHandle(hCurrent);
+  ASSERT_TRUE(parentPidOpt.has_value());
+
+  DWORD targetPid = parentPidOpt.value();
+  HANDLE hTarget = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, targetPid);
+  ASSERT_NE(hTarget, nullptr);
+  auto pathOpt = gh::GetProcessPath(hTarget);
+  CloseHandle(hTarget);
   ASSERT_TRUE(pathOpt.has_value());
 
-  PolicyRule rule{.Action = PolicyRule::ByPassRoute{}, .Scope = PolicyScope::SingleProcess};
+  PolicyRule rule{.Action = PolicyRule::DiscardRoute{}, .Scope = PolicyScope::SingleProcess};
   registry.AddPathRule(pathOpt.value(), rule);
 
-  auto action = tracker.GetAction(currentPid);
+  auto action = tracker.GetAction(targetPid);
   ASSERT_TRUE(action.has_value());
+  EXPECT_TRUE(std::holds_alternative<PolicyRule::DiscardRoute>(action.value()));
 }
 
 TEST_F(TestProcessTreeTracker, RegisterPolicyForVpnProcessRequiresVpnSplitRouteAndSubtree) {
@@ -218,20 +241,20 @@ TEST_F(TestProcessTreeTracker, RegisterPolicyForVpnProcessRequiresVpnSplitRouteA
 
   // Reject VpnSplitRoute with SingleProcess scope on _CurrentProcess
   auto splitRule = std::make_shared<VpnSplitRule>();
-  auto resSingle = tracker.RegisterProcessPolicy(
-      currentSeq,
-      PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = splitRule}, .Scope = PolicyScope::SingleProcess});
+  auto resSingle =
+      tracker.RegisterProcessPolicy(currentSeq, PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = splitRule},
+                                                           .Scope = PolicyScope::SingleProcess});
   EXPECT_FALSE(resSingle.has_value());
 
   // Accept VpnSplitRoute with ProcessSubtree scope on _CurrentProcess
-  auto resValid = tracker.RegisterProcessPolicy(
-      currentSeq,
-      PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = splitRule}, .Scope = PolicyScope::ProcessSubtree});
+  auto resValid =
+      tracker.RegisterProcessPolicy(currentSeq, PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = splitRule},
+                                                           .Scope = PolicyScope::ProcessSubtree});
   EXPECT_TRUE(resValid.has_value());
 }
 
 TEST_F(TestProcessTreeTracker, HandleEtwEventParseImagePath) {
-  PolicyRule rule{.Action = PolicyRule::ByPassRoute{}, .Scope = PolicyScope::SingleProcess};
+  PolicyRule rule{.Action = PolicyRule::DiscardRoute{}, .Scope = PolicyScope::SingleProcess};
   registry.AddPathRule("C:\\TestApp\\test.exe", rule);
 
   std::vector<uint8_t> payload;
@@ -278,7 +301,7 @@ TEST_F(TestProcessTreeTracker, HandleEtwEventParseImagePath) {
 
   auto action = tracker.GetAction(5000);
   ASSERT_TRUE(action.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::ByPassRoute>(action.value()));
+  EXPECT_TRUE(std::holds_alternative<PolicyRule::DiscardRoute>(action.value()));
 }
 
 TEST_F(TestProcessTreeTracker, ApplyPathRuleUpdatesExistingProcessesSubtree) {
