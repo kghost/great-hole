@@ -85,8 +85,9 @@ On `_WIN32`, `PlatformInterface` inherits from `PlatformInterfaceWin32`, adding 
 - **`RemovePathPolicy(const std::string& path)`**: Removes the policy for a specific executable path.
 - **`GetAllPolicies() -> std::unordered_map<std::string, PolicyRule>`**: Returns a snapshot of all registered path policies.
 - **`AddProcessPolicy(ProcessSequence process, const PolicyRule& policy) -> std::expected<void, std::string>`**: Assigns a routing policy to a running process identified by its `ProcessSequence`.
-- **`SetDefaultAction(const PolicyRule::RoutingAction& action)`** / **`GetDefaultAction() -> PolicyRule::RoutingAction`**: Sets or queries the fallback routing action for unmatched traffic.
 - **`LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine, const PolicyRule& policy) -> std::expected<ProcessSequence, std::string>`**: Launches a new process with a routing policy attached from startup, returning its `ProcessSequence`.
+
+Unmatched flows and processes always fall back to `PolicyRule::ByPassRoute`.
 
 ### Runtime Introspection
 

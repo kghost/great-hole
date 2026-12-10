@@ -105,7 +105,7 @@ The `ProcessTreeTracker` maintains the active Windows process tree and evaluates
 ### 3.3. Policy Registry (`gh::policy::PolicyRegistry`)
 The `PolicyRegistry` stores user-defined rules.
 - **Path Rules**: Maps normalized executable paths or wildcards (e.g. `C:\Program Files\Git\bin\git.exe` or `*/git.exe`) to a routing action (`ByPassRoute`, `EndpointRoute`).
-- **Default Route**: Defines the default route when no path-specific rules match.
+- **Fallback Behavior**: Unmatched processes and flows always fall back to `PolicyRule::ByPassRoute`.
 
 ### 3.4. Policy Selector (`gh::policy::PolicySelector`) & `VpnSplitRule` (`gh::VpnSplitRule`)
 The `PolicySelector` implements the `VpnPolicyResolverCallback` interface and coordinates policy resolution:

@@ -449,7 +449,7 @@ auto ProcessTreeTracker::GetAction(Interface::ProcessId process) -> std::optiona
     return nodeOpt.value().get().Policy.transform([](auto& policy) -> auto { return policy.Action; });
   }
 
-  return _Registry.GetDefaultAction();
+  return PolicyRule::ByPassRoute{};
 }
 
 auto ProcessTreeTracker::GetProcessTree() const -> std::vector<Interface::ProcessInfo> {

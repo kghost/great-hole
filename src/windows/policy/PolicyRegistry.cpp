@@ -7,10 +7,7 @@
 
 namespace gh::policy {
 
-void PolicyRegistry::Clear() {
-  _PathRules.clear();
-  _DefaultAction = PolicyRule::ByPassRoute{};
-}
+void PolicyRegistry::Clear() { _PathRules.clear(); }
 
 void PolicyRegistry::AddPathRule(const std::string& pathPattern, const PolicyRule& rule) {
   _PathRules[pathPattern] = rule;
@@ -27,10 +24,6 @@ auto PolicyRegistry::GetRuleForPath(const std::string& path) const -> std::optio
 
   return std::nullopt;
 }
-
-void PolicyRegistry::SetDefaultAction(const PolicyRule::RoutingAction& action) { _DefaultAction = action; }
-
-auto PolicyRegistry::GetDefaultAction() const -> PolicyRule::RoutingAction { return _DefaultAction; }
 
 auto PolicyRegistry::GetAllPolicies() const -> const std::unordered_map<std::string, PolicyRule>& { return _PathRules; }
 
