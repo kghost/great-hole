@@ -251,8 +251,7 @@ TEST_F(TestPolicySelector, VpnSplitRouteResolvesTunnelAndDnsCallbacksAndFallsBac
 TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
   class MockDnsCacheCallback : public VpnSplitRule::Callback {
   public:
-    MockDnsCacheCallback(std::weak_ptr<dns::DnsEndpointListener> listener,
-                         Interface::PolicyRule::RoutingAction dohAction)
+    MockDnsCacheCallback(std::weak_ptr<DnsPacketEndpoint> listener, Interface::PolicyRule::RoutingAction dohAction)
         : _Listener(std::move(listener)), _DohAction(std::move(dohAction)) {}
 
     [[nodiscard]] auto Resolve(const ConnectionTracker::ConnectionKey& key) const
@@ -273,7 +272,7 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
     }
 
   private:
-    std::weak_ptr<dns::DnsEndpointListener> _Listener;
+    std::weak_ptr<DnsPacketEndpoint> _Listener;
     Interface::PolicyRule::RoutingAction _DohAction;
   };
 
@@ -285,8 +284,8 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
   auto dnsCacheSplitRule = std::make_shared<VpnSplitRule>();
   auto listenerSentinel = std::make_shared<int>(1);
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-  std::shared_ptr<dns::DnsEndpointListener> dnsListener(
-      listenerSentinel, reinterpret_cast<dns::DnsEndpointListener*>(listenerSentinel.get()));
+  std::shared_ptr<DnsPacketEndpoint> dnsListener(
+      listenerSentinel, reinterpret_cast<DnsPacketEndpoint*>(listenerSentinel.get()));
   auto session = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "vpn-doh-endpoint");
 
   MockDnsCacheCallback dnsCallback(dnsListener, PolicyRule::EndpointRoute{session});

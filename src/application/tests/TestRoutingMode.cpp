@@ -10,9 +10,11 @@
 #include <gtest/gtest.h>
 
 #include "ConnectionTracker.hpp"
+#include "DnsPacketEndpoint.hpp"
 #include "EndpointUdpDynMux.hpp"
 #include "InterfaceCommonTypes.hpp"
 #include "RoutingModeTun.hpp"
+#include "UdpPacketCodec.hpp"
 #ifdef _WIN32
 #include "RoutingModeWinDivert.hpp"
 #endif
@@ -157,5 +159,65 @@ TEST(RoutingModeTest, WinDivertModeSnatAndInputDrop) {
   // Input miss -> std::nullopt (drop without tracking)
   EXPECT_FALSE(mode.SelectInput(MakeIp4UdpKey(), session).has_value());
   EXPECT_FALSE(mode.SelectInput(MakeIp6UdpKey(), session).has_value());
+}
+
+TEST(RoutingModeTest, WinDivertModeDnsForwardRouteAndLocalSubnet) {
+  class StubDnsPacketEndpoint : public DnsPacketEndpoint {
+  public:
+    [[nodiscard]] auto GetName() const -> std::string override { return "StubDnsPacketEndpoint"; }
+    auto Read(Packet&, Cancel&) -> Omni::Fiber::Coroutine<ErrorCode> override { co_return ErrorCode{}; }
+    auto Write(Packet&, Cancel&) -> Omni::Fiber::Coroutine<ErrorCode> override { co_return ErrorCode{}; }
+
+  protected:
+    auto DoStart() -> Omni::Fiber::Coroutine<ErrorCode> override { co_return ErrorCode{}; }
+    auto DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> override { co_return ErrorCode{}; }
+  };
+
+  boost::asio::io_context io;
+  ConnectionTracker tracker(io.get_executor());
+  StubPolicyResolver resolver;
+  StubAddressMonitor addrMonitor;
+  addrMonitor.Result = WindowsLocalAddressMonitor::IpAddressInfo{.PrefixLength = 24, .InterfaceIndex = 1};
+  auto splitRule = std::make_shared<VpnSplitRule>();
+  auto dnsListener = std::make_shared<StubDnsPacketEndpoint>();
+
+  RoutingModeWinDivert mode(resolver, splitRule, addrMonitor);
+  mode.AttachConnectionTracker(tracker);
+  resolver.NextAction = Interface::PolicyRule::DnsForwardRoute{.Listener = dnsListener};
+
+  // 1. LAN subnet IPv4 UDP:53 -> Result::Normal with Mark::DnsForward (no SNAT)
+  const auto lanSrc4 = boost::asio::ip::make_address_v4("192.168.1.10");
+  const auto lanDst4 = boost::asio::ip::make_address_v4("192.168.1.1");
+  auto lanPkt4 = BuildUdpReplyPacket(
+      UdpPacketMeta{.SrcAddress = lanDst4, .DstAddress = lanSrc4, .SrcPort = 53, .DstPort = 55000},
+      std::vector<uint8_t>{0x12, 0x34, 0x01, 0x00});
+  ASSERT_TRUE(lanPkt4.has_value());
+  EXPECT_EQ(mode.WinDivertRouteOutbound(*lanPkt4), WinDivertRouteCallback::Result::Normal);
+  ASSERT_TRUE(lanPkt4->HasMark());
+  auto& mark4 = dynamic_cast<VpnClient::Mark&>(lanPkt4->GetMark());
+  EXPECT_TRUE(std::holds_alternative<VpnClient::Mark::DnsForward>(mark4.GetValue()));
+  EXPECT_TRUE(mark4.Validate());
+
+  // 2. IPv6 link-local UDP:53 -> Result::Normal with Mark::DnsForward
+  addrMonitor.Result = WindowsLocalAddressMonitor::IpAddressInfo{.PrefixLength = 64, .InterfaceIndex = 1};
+  const auto llSrc6 = boost::asio::ip::make_address_v6("fe80::10");
+  const auto llDst6 = boost::asio::ip::make_address_v6("fe80::1");
+  auto llPkt6 = BuildUdpReplyPacket(
+      UdpPacketMeta{.SrcAddress = llDst6, .DstAddress = llSrc6, .SrcPort = 53, .DstPort = 55001},
+      std::vector<uint8_t>{0x12, 0x34, 0x01, 0x00});
+  ASSERT_TRUE(llPkt6.has_value());
+  EXPECT_EQ(mode.WinDivertRouteOutbound(*llPkt6), WinDivertRouteCallback::Result::Normal);
+  ASSERT_TRUE(llPkt6->HasMark());
+  EXPECT_TRUE(std::holds_alternative<VpnClient::Mark::DnsForward>(
+      dynamic_cast<VpnClient::Mark&>(llPkt6->GetMark()).GetValue()));
+
+  // 3. Expiring listener invalidates Mark::DnsForward and falls back to Bypass
+  dnsListener.reset();
+  EXPECT_FALSE(mark4.Validate());
+  auto fallbackAction = mode.SelectOutput(MakeIp4UdpKey());
+  ASSERT_TRUE(fallbackAction.has_value());
+  auto fallbackMark = std::dynamic_pointer_cast<VpnClient::Mark>(fallbackAction->Mark);
+  ASSERT_NE(fallbackMark, nullptr);
+  EXPECT_TRUE(std::holds_alternative<VpnClient::Mark::Bypass>(fallbackMark->GetValue()));
 }
 #endif

@@ -167,7 +167,7 @@ struct PolicyRule {
         std::weak_ptr<VpnSplitRule> Rules;
     };
     struct DnsForwardRoute {
-        std::weak_ptr<dns::DnsEndpointListener> Listener;
+        std::weak_ptr<DnsPacketEndpoint> Listener;
     };
 
     using RoutingAction = std::variant<ByPassRoute, DiscardRoute, EndpointRoute, VpnSplitRoute, DnsForwardRoute>;

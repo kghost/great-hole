@@ -119,7 +119,7 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
   - `SelectInput(const ConnectionTracker::ConnectionKey& key, const std::weak_ptr<VpnClientSession>& session) -> std::optional<ConnectionTracker::Selector::Action>`
   - Stack-allocated `RoutingMode::OutputSelector` and `RoutingMode::InputSelector` adapters implement `ConnectionTracker::Selector` without heap allocation.
 - **`RoutingModeTun` (Direct TUN Routing Base)**:
-  - `SelectOutput`: Resolves `VpnPolicyResolverCallback` (and `VpnSplitRule`) into `Bypass`, `Discard`, or `RouteVia{session}` with no NAT (`std::monostate{}`).
+  - `SelectOutput`: Resolves `VpnPolicyResolverCallback` (and `VpnSplitRule`) into `Bypass`, `Discard`, `RouteVia{session}`, or `DnsForward{listener}` with no NAT (`std::monostate{}`).
   - `SelectInput`: Returns `RouteVia{session}` (no NAT) for valid sessions (or `std::nullopt` if expired) so unsolicited inbound flows bind to the originating session and outbound replies route back through it.
   - Leaves `CreateEndpoint(executor)` pure virtual so platform subclasses (such as `RoutingModeAndroid` in `src/android/RoutingModeAndroid.hpp/.cpp`) own OS-specific TUN endpoint creation.
 - **`RoutingModeAndroid` (`src/android/RoutingModeAndroid.hpp/.cpp`)**:
@@ -127,8 +127,9 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
 - **`RoutingModeWinDivert` (Windows WinDivert + SNAT Mode, `_WIN32`)**:
   - Owns `_NatContext` (`Ip4Addresses`, `Ip6Addresses`, `Mtu`), configured via `Configure(addresses, mtu)`.
   - Receives `_ConnectionTracker` via `AttachConnectionTracker(ConnectionTracker&)`.
-  - Implements `WinDivertRouteCallback` (`WinDivertRouteOutbound` for local/loopback/multicast/subnet bypass + conntrack output lookup, and `WinDivertRouteInbound` for destination `InterfaceIndex` resolution via `WindowsLocalAddressMonitor`) and `CreateEndpoint(executor)` (`EndpointWinDivert`).
-  - `SelectOutput`: Resolves policy and attaches `Snat4` / `Snat6` using `_NatContext.Ip4Addresses[0]` / `Ip6Addresses[0]` for `EndpointRoute` (or `Discard` if the address family has no tunnel IP).
+  - Implements `WinDivertRouteCallback` (`WinDivertRouteOutbound` for non-host/loopback/multicast bypass + conntrack output lookup, and `WinDivertRouteInbound` for destination `InterfaceIndex` resolution via `WindowsLocalAddressMonitor`) and `CreateEndpoint(executor)` (`EndpointWinDivert`).
+  - `SelectOutput`: Resolves policy into `Bypass`, `Discard`, `DnsForward{listener}` (no NAT), or `EndpointRoute` with `Snat4`/`Snat6` using `_NatContext.Ip4Addresses[0]` / `Ip6Addresses[0]` (or `Discard` if the address family has no tunnel IP).
+  - `WinDivertRouteOutbound` returns `Result::Normal` with `packet.SetMark(mark)` for both `Mark::RouteVia` and `Mark::DnsForward`.
   - `SelectInput`: Returns `std::nullopt` on `_InputTable` misses so unsolicited inbound packets targeting the virtual tunnel IP are dropped without polluting conntrack.
 - **`RoutingModeForTests` (`src/application/tests/RoutingModeForTests.hpp`)**:
   - Injects mock `Endpoint`s (`PushEndpoint`), `UdpDynMux` instances (`PushUdpDynMux`), `Filter` lists (`SetFilters`), and custom `SelectOutput`/`SelectInput` callbacks so `TestVpnClient.cpp` exercises the full `VpnClient` without OS-level TUN or WinDivert dependencies.
@@ -172,7 +173,10 @@ Sessions are represented by `VpnClientSession`, which manages its state via an e
 
 ### Input & Output Packet Routing (`TunSideEndpoint`)
 
-- **Output Path (`TunSideEndpoint::Write`)**: Looks up outgoing packets in `ConnectionTracker::LookupAndUpdate<ConnectionDirectionOutput>` using a stack-allocated `RoutingMode::OutputSelector(_RoutingMode)`. On failure or drop, the packet is dropped; on success, it is routed via the returned `Mark` (`RouteVia`, `Bypass`, `Discard`, etc.).
+- **Output Path (`TunSideEndpoint::Write`)**: Looks up outgoing packets in `ConnectionTracker::LookupAndUpdate<ConnectionDirectionOutput>` using a stack-allocated `RoutingMode::OutputSelector(_RoutingMode)`. On failure or drop, the packet is dropped; on success, it is routed via the returned `Mark`:
+  - `Mark::RouteVia{session}`: Pushes packet to the session's `ChannelSideEndpoint`.
+  - `Mark::DnsForward{listener}` (`std::weak_ptr<DnsPacketEndpoint>`): Lazily creates a `ChannelSideEndpoint` + filterless `Pipeline` (`ChannelSideEndpoint` ↔ `listener`) owned in `VpnClient::RunningContext::DnsPipelines` (started on `VpnClient`'s fiber via `ChannelCall` and torn down in `DoGracefulStop()`), and forwards the query via `channelSide->PushOutgoing()`. `Mark::Validate()` checks `!listener.expired()`.
+  - `Mark::Discard` / `Mark::Bypass`: Dropped or bypassed as appropriate.
 - **Input Path (`TunSideEndpoint::Read`)**: Loops on `_Pipe` and looks up packets received from a VPN session via `ConnectionTracker::LookupAndUpdate<ConnectionDirectionInput>` using a stack-allocated `RoutingMode::InputSelector(_RoutingMode, session)`:
   - If `LookupAndUpdate` returns an error (including `kPacketDropped` when `SelectInput` returns `std::nullopt`) or a `Mark::Discard`, the packet is **dropped** and `Read` loops to await the next packet without forwarding it to the TUN/WinDivert endpoint.
   - Otherwise, the packet (reverse-SNATed if matched against a `ConnectionNatEntry`) is delivered to the TUN/WinDivert endpoint.

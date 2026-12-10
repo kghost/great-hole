@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -14,6 +15,7 @@
 
 #include "ConnectionTracker.hpp"
 #include "Coroutine.hpp"
+#include "DnsPacketEndpoint.hpp"
 #include "Endpoint.hpp"
 #include "EndpointUdpDynMux.hpp"
 #include "ErrorCode.hpp"
@@ -44,12 +46,16 @@ public:
     struct RouteVia {
       std::weak_ptr<VpnClientSession> Endpoint;
     };
-    using ValueType = std::variant<ToBeSelected, Bypass, Discard, RouteVia>;
+    struct DnsForward {
+      std::weak_ptr<DnsPacketEndpoint> Listener;
+    };
+    using ValueType = std::variant<ToBeSelected, Bypass, Discard, RouteVia, DnsForward>;
 
     explicit Mark() : _Value(ToBeSelected{}) {}
     explicit Mark(Bypass /*unused*/) : _Value(Bypass{}) {}
     explicit Mark(Discard /*unused*/) : _Value(Discard{}) {}
     explicit Mark(RouteVia routeVia) : _Value(std::move(routeVia)) {}
+    explicit Mark(DnsForward dnsForward) : _Value(std::move(dnsForward)) {}
     ~Mark() override = default;
 
     Mark(const Mark&) = delete;
@@ -111,6 +117,11 @@ protected:
 
 private:
   struct RunningContext {
+    struct DnsPipelineEntry {
+      std::shared_ptr<ChannelSideEndpoint> ChannelSide;
+      std::shared_ptr<Pipeline> DnsPipeline;
+    };
+
     RunningContext(VpnClient& parent, std::shared_ptr<Endpoint> tun, std::shared_ptr<gh::UdpDynMux> udpDynMux,
                    std::vector<std::shared_ptr<Filter>> filters);
 
@@ -120,7 +131,12 @@ private:
     std::shared_ptr<TunSideEndpoint> TunSide;
     std::shared_ptr<Pipeline> TunPipeline;
     Omni::Fiber::RemoteCall ChannelCall;
+    std::map<std::weak_ptr<DnsPacketEndpoint>, DnsPipelineEntry, std::owner_less<std::weak_ptr<DnsPacketEndpoint>>>
+        DnsPipelines;
   };
+
+  auto GetOrCreateDnsChannelSide(const std::shared_ptr<DnsPacketEndpoint>& listener)
+      -> Omni::Fiber::Coroutine<std::shared_ptr<ChannelSideEndpoint>>;
 
   boost::asio::any_io_executor _Executor;
   Interface::DataPlaneCallbacks& _Callbacks;

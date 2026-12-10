@@ -27,7 +27,10 @@ auto RoutingModeTun::SelectOutput(const ConnectionTracker::ConnectionKey& key)
                [](const Interface::PolicyRule::VpnSplitRoute&) -> std::optional<Action> {
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
                },
-               [](const Interface::PolicyRule::DnsForwardRoute&) -> std::optional<Action> {
+               [](const Interface::PolicyRule::DnsForwardRoute& route) -> std::optional<Action> {
+                 if (auto listener = route.Listener.lock()) {
+                   return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::DnsForward{listener}));
+                 }
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
                },
                [](const Interface::PolicyRule::EndpointRoute& route) -> std::optional<Action> {

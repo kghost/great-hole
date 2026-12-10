@@ -94,6 +94,12 @@ auto VpnClient::Mark::GetDescription() const -> std::string {
                                  return endpoint->GetDescription();
                                }
                                return "Expired Session";
+                             },
+                             [](const DnsForward& dnsForward) -> std::string {
+                               if (auto listener = dnsForward.Listener.lock()) {
+                                 return listener->GetName();
+                               }
+                               return "Expired DnsForward";
                              }},
                     _Value);
 }
@@ -106,14 +112,16 @@ auto VpnClient::Mark::Validate() const -> bool {
                                  return endpoint->State.IsState<VpnClientSession::State::kRunning>();
                                }
                                return false;
-                             }},
+                             },
+                             [](const DnsForward& dnsForward) -> bool { return !dnsForward.Listener.expired(); }},
                     _Value);
 }
 
 class VpnClient::ChannelSideEndpoint : public Endpoint {
 public:
   ChannelSideEndpoint(VpnClient& parent, std::shared_ptr<VpnClientSession> session)
-      : _Parent(parent), _Session(std::move(session)) {}
+      : _Parent(parent), _Name(session->address), _Session(std::move(session)) {}
+  ChannelSideEndpoint(VpnClient& parent, std::string name) : _Parent(parent), _Name(std::move(name)) {}
   ~ChannelSideEndpoint() override = default;
 
   ChannelSideEndpoint(const ChannelSideEndpoint&) = delete;
@@ -122,7 +130,7 @@ public:
   auto operator=(ChannelSideEndpoint&&) -> ChannelSideEndpoint& = delete;
 
   [[nodiscard]] auto GetName() const -> std::string override {
-    return std::format("VpnClient:ChannelSide:[{}]", _Session->address);
+    return std::format("VpnClient:ChannelSide:[{}]", _Name);
   }
 
   auto Read(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> override {
@@ -164,6 +172,7 @@ protected:
 
 private:
   VpnClient& _Parent;
+  std::string _Name;
   std::shared_ptr<VpnClientSession> _Session;
   Omni::Fiber::Pipe<Packet> _Pipe;
 };
@@ -308,10 +317,71 @@ private:
                 BOOST_LOG_TRIVIAL(info) << GetName() << " RouteByMark: Session is expired, dropping packet";
               }
               co_return ErrorCode{};
+            },
+            [&](const Mark::DnsForward& dnsForward) -> Omni::Fiber::Coroutine<ErrorCode> {
+              if (auto listener = dnsForward.Listener.lock()) {
+                auto channelSide = co_await _Parent.GetOrCreateDnsChannelSide(listener);
+                if (channelSide) {
+                  auto result = co_await channelSide->PushOutgoing(std::move(packet));
+                  if (!result.has_value()) {
+                    BOOST_LOG_TRIVIAL(info) << GetName() << " RouteByMark: DnsForward ChannelSide is closed";
+                  }
+                }
+              } else {
+                BOOST_LOG_TRIVIAL(info) << GetName() << " RouteByMark: DnsForward listener is expired, dropping packet";
+              }
+              co_return ErrorCode{};
             }},
         value);
   }
 };
+
+auto VpnClient::GetOrCreateDnsChannelSide(const std::shared_ptr<DnsPacketEndpoint>& listener)
+    -> Omni::Fiber::Coroutine<std::shared_ptr<ChannelSideEndpoint>> {
+  if (!_RunningContext.has_value()) {
+    co_return nullptr;
+  }
+  if (auto iter = _RunningContext->DnsPipelines.find(listener); iter != _RunningContext->DnsPipelines.end()) {
+    co_return iter->second.ChannelSide;
+  }
+
+  std::shared_ptr<ChannelSideEndpoint> createdChannelSide;
+  auto rpcRes = co_await _RunningContext->ChannelCall.Call([this, listener, &createdChannelSide]()
+                                                               -> Omni::Fiber::Coroutine<void> {
+    if (!_RunningContext.has_value()) {
+      co_return;
+    }
+    if (auto iter = _RunningContext->DnsPipelines.find(listener); iter != _RunningContext->DnsPipelines.end()) {
+      createdChannelSide = iter->second.ChannelSide;
+      co_return;
+    }
+
+    auto channelSide = std::make_shared<ChannelSideEndpoint>(*this, listener->GetName());
+    auto errStart = co_await channelSide->Start();
+    if (errStart) {
+      BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to start DNS ChannelSideEndpoint: " << errStart.message();
+      co_return;
+    }
+
+    std::vector<std::shared_ptr<Filter>> noFilters;
+    auto dnsPipeline = std::make_shared<Pipeline>(channelSide, noFilters, listener);
+    auto errPipe = co_await dnsPipeline->Start();
+    if (errPipe) {
+      BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to start DNS Pipeline: " << errPipe.message();
+      co_await channelSide->Stop();
+      co_return;
+    }
+
+    _RunningContext->DnsPipelines.emplace(
+        listener, RunningContext::DnsPipelineEntry{.ChannelSide = channelSide, .DnsPipeline = std::move(dnsPipeline)});
+    createdChannelSide = std::move(channelSide);
+  });
+
+  if (!rpcRes.has_value()) {
+    co_return nullptr;
+  }
+  co_return createdChannelSide;
+}
 
 auto VpnClient::ChannelSideEndpoint::Write(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> {
   if (cancel.IsTriggered()) {
@@ -455,7 +525,16 @@ auto VpnClient::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
   if (err) {
     BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to start TUN pipeline: " << err.message();
     _RunningContext->TunPipeline.reset();
-    co_await _RunningContext->TunSide->Stop();
+    for (auto& [weakListener, entry] : _RunningContext->DnsPipelines) {
+    if (entry.DnsPipeline) {
+      co_await entry.DnsPipeline->Stop();
+    }
+    if (entry.ChannelSide) {
+      co_await entry.ChannelSide->Stop();
+    }
+  }
+  _RunningContext->DnsPipelines.clear();
+  co_await _RunningContext->TunSide->Stop();
     co_await _RunningContext->UdpDynMux->Stop();
     co_await _RunningContext->Tun->Stop();
     co_await _ConnectionTracker->Stop();
@@ -497,6 +576,15 @@ auto VpnClient::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
   for (const auto& session : _Sessions) {
     co_await StopEndpoint(session);
   }
+  for (auto& [weakListener, entry] : _RunningContext->DnsPipelines) {
+    if (entry.DnsPipeline) {
+      co_await entry.DnsPipeline->Stop();
+    }
+    if (entry.ChannelSide) {
+      co_await entry.ChannelSide->Stop();
+    }
+  }
+  _RunningContext->DnsPipelines.clear();
   co_await _RunningContext->TunSide->Stop();
   co_await _RunningContext->UdpDynMux->Stop();
   co_await _RunningContext->Tun->Stop();

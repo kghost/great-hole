@@ -8,7 +8,7 @@
 #include "ConnectionTracker.hpp"
 #include "Coroutine.hpp"
 #include "DnsListenerBase.hpp"
-#include "Endpoint.hpp"
+#include "DnsPacketEndpoint.hpp"
 #include "ErrorCode.hpp"
 #include "InterfaceCommonTypes.hpp"
 #include "Packet.hpp"
@@ -19,7 +19,7 @@ namespace gh::dns {
 
 class DnsRouter;
 
-class DnsEndpointListener : public Endpoint,
+class DnsEndpointListener : public DnsPacketEndpoint,
                             public DnsListenerBase,
                             public VpnSplitRule::Callback,
                             public std::enable_shared_from_this<DnsEndpointListener> {

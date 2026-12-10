@@ -10,8 +10,6 @@
 #include <utility>
 #include <variant>
 
-#include <boost/asio/ip/network_v4.hpp>
-#include <boost/asio/ip/network_v6.hpp>
 #include <boost/log/trivial.hpp>
 
 #include "EndpointWinDivert.hpp"
@@ -58,12 +56,6 @@ auto GetPacketIpAddress(Packet& packet) -> std::variant<std::monostate, PacketAd
                     }});
 }
 
-template <PacketAddressTypes AddressType> auto InSameSubnet(const AddressType& address, int prefix) -> bool {
-  using NetworkType = typename AddressType::NetworkType;
-  return NetworkType(address.Src, prefix).canonical().address() ==
-         NetworkType(address.Dest, prefix).canonical().address();
-}
-
 } // namespace
 
 RoutingModeWinDivert::RoutingModeWinDivert(VpnPolicyResolverCallback& policyResolver,
@@ -105,7 +97,10 @@ auto RoutingModeWinDivert::SelectOutput(const ConnectionTracker::ConnectionKey& 
                [](const Interface::PolicyRule::VpnSplitRoute&) -> std::optional<Action> {
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
                },
-               [](const Interface::PolicyRule::DnsForwardRoute&) -> std::optional<Action> {
+               [](const Interface::PolicyRule::DnsForwardRoute& route) -> std::optional<Action> {
+                 if (auto listener = route.Listener.lock()) {
+                   return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::DnsForward{listener}));
+                 }
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
                },
                [&](const Interface::PolicyRule::EndpointRoute& route) -> std::optional<Action> {
@@ -168,17 +163,6 @@ auto RoutingModeWinDivert::WinDivertRouteOutbound(Packet& packet) -> WinDivertRo
                                  return true; // Bypass packets to multicast addresses
                                }
 
-                               if constexpr (std::is_same_v<T, PacketAddressV6>) {
-                                 if (address.Dest.is_link_local()) {
-                                   return true; // Bypass packets to link local addresses
-                                 }
-                               }
-
-                               if (InSameSubnet(address, addressInfo.value().PrefixLength)) {
-                                 // TODO: may exclude DNS
-                                 return true; // Bypass packets to local network
-                               }
-
                                return false;
                              },
                          },
@@ -206,6 +190,10 @@ auto RoutingModeWinDivert::WinDivertRouteOutbound(Packet& packet) -> WinDivertRo
               return WinDivertRouteCallback::Result::Discard;
             },
             [&packet, &mark](const VpnClient::Mark::RouteVia& /*routeVia*/) -> gh::WinDivertRouteCallback::Result {
+              packet.SetMark(mark);
+              return WinDivertRouteCallback::Result::Normal;
+            },
+            [&packet, &mark](const VpnClient::Mark::DnsForward& /*dnsForward*/) -> gh::WinDivertRouteCallback::Result {
               packet.SetMark(mark);
               return WinDivertRouteCallback::Result::Normal;
             },

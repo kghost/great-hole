@@ -169,7 +169,6 @@ auto DnsEndpointListener::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> 
   }
   _QueryPipe.GetConsumer().DiscardAndClose();
   _ResponsePipe.GetConsumer().DiscardAndClose();
-  co_await _PipielineUsageCounter.WaitPipeline();
   co_return ErrorCode{};
 }
 

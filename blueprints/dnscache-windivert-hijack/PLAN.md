@@ -119,17 +119,17 @@ Each step is designed to be independently buildable, unit-tested, and reviewed b
 
 ### Step 5: `VpnClient::Mark::DnsForward` & `RoutingModeWinDivert` / `RoutingModeTun` (`src/application`)
 
-- [ ] **`src/application/VpnClient.hpp` / `.cpp`**:
-  - Add `struct DnsForward { std::weak_ptr<Endpoint> Endpoint; };` to `VpnClient::Mark::ValueType`, with `Validate()` checking `!Endpoint.expired()` and `GetDescription()` returning `"DnsForward"`.
-  - In `TunSideEndpoint::RouteByMark`: handle `Mark::DnsForward{weakEp}` by ensuring a response-pump fiber is running for `ep` (`ep->Read(resp)` -> `PushIncoming(resp, {})`) and calling `co_await ep->Write(packet, cancel)`.
-  - Cancel and join any active `_DnsEndpointPumps` fibers in `TunSideEndpoint::DoGracefulStop()`.
-- [ ] **`src/application/RoutingModeWinDivert.cpp`**:
+- [x] **`src/application/VpnClient.hpp` / `.cpp`**:
+  - Add `struct DnsForward { std::weak_ptr<DnsPacketEndpoint> Listener; };` to `VpnClient::Mark::ValueType`, with `Validate()` checking `!Listener.expired()` and `GetDescription()` returning the listener's name.
+  - Extend `ChannelSideEndpoint` with a non-session constructor and lazily create a `ChannelSideEndpoint` + filterless `Pipeline` (`ChannelSideEndpoint` ↔ `listener`) in `VpnClient::RunningContext::DnsPipelines` via `GetOrCreateDnsChannelSide()` (started on `VpnClient`'s fiber via `ChannelCall`, stopped in `DoGracefulStop()`).
+  - In `TunSideEndpoint::RouteByMark`: handle `Mark::DnsForward{weakListener}` by calling `channelSide->PushOutgoing(std::move(packet))` (exact same forwarding path as `Mark::RouteVia`).
+- [x] **`src/application/RoutingModeWinDivert.cpp`**:
   - Remove early `is_link_local()` and `InSameSubnet()` bypass checks in `WinDivertRouteOutbound()`.
-  - Map `DnsForwardRoute{ep}` -> `Mark::DnsForward{ep}` (no SNAT) in `SelectOutput(key)`.
+  - Map `DnsForwardRoute{listener}` -> `Mark::DnsForward{listener}` (no SNAT) in `SelectOutput(key)`.
   - Return `WinDivertRouteCallback::Result::Normal` with `packet.SetMark(mark)` for `Mark::DnsForward`.
-- [ ] **`src/application/RoutingModeTun.cpp`**:
-  - Handle `DnsForwardRoute{ep}` -> `Mark::DnsForward{ep}` (or `Bypass` if expired).
-- [ ] **Verify**: Extend `TestRoutingMode` and `TestVpnClient` to verify end-to-end `Mark::DnsForward` round-trip, `DnsForwarder` stop invalidation (`Validate() == false`), `DnsUpstream` loop-freedom, and DoH `ByPassRoute`/`DiscardRoute`/`EndpointRoute`.
+- [x] **`src/application/RoutingModeTun.cpp`**:
+  - Handle `DnsForwardRoute{listener}` -> `Mark::DnsForward{listener}` (or `Bypass` if expired).
+- [x] **Verify**: Extend `TestRoutingMode` and `TestVpnClient` to verify end-to-end `Mark::DnsForward` round-trip, `DnsForwarder` stop invalidation (`Validate() == false`), `DnsUpstream` loop-freedom, and DoH `ByPassRoute`/`DiscardRoute`/`EndpointRoute`.
 
 ---
 

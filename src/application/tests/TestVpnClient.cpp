@@ -11,18 +11,21 @@
 #include "Asio.hpp"
 #include "Cancel.hpp"
 #include "Coroutine.hpp"
+#include "DnsPacketEndpoint.hpp"
 #include "EndpointUdpDynMux.hpp"
 #include "EventQueue.hpp"
 #include "GetCurrentOmniFiber.hpp"
 #include "OmniYield.hpp"
 #include "Packet.hpp"
+#include "Pipe.hpp"
 #include "ResolverStaticEndpoint.hpp"
+#include "RoutingModeForTests.hpp"
 #include "Select.hpp"
 #include "SelectPair.hpp"
 #include "TimeTravel.hpp"
+#include "UdpPacketCodec.hpp"
 #include "Utils.hpp"
 #include "Utils/Overload.hpp"
-#include "RoutingModeForTests.hpp"
 #include "VpnClient.hpp"
 
 using namespace gh;
@@ -1433,6 +1436,114 @@ TEST(VpnClientTest, LifecycleCallbacksSplitRuleAndGetConnections) {
     EXPECT_FALSE(client->Resolve(matchingUdpKey).has_value());
 
     co_await current.WaitAll();
+    testPassed = true;
+    co_return;
+  });
+
+  io.restart();
+  io.run();
+  EXPECT_TRUE(testPassed);
+}
+
+TEST(VpnClientTest, DnsForwardEndpointRoundTrip) {
+  class EchoDnsPacketEndpoint : public DnsPacketEndpoint {
+  public:
+    [[nodiscard]] auto GetName() const -> std::string override { return "EchoDnsPacketEndpoint"; }
+
+    auto Read(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> override {
+      if (cancel.IsTriggered()) {
+        co_return Error(AppErrorCategory::kOperationAborted);
+      }
+      auto [cancelFired, queueFired] = co_await Omni::Fiber::Select(
+          Omni::Fiber::SelectPair(cancel.GetFiberCancelEvent(), [] -> void {}),
+          Omni::Fiber::SelectPair(_ResponsePipe.GetConsumer(), [&packet](auto pkt) -> ErrorCode {
+            if (pkt.has_value()) {
+              packet = std::move(pkt.value());
+              return ErrorCode{};
+            }
+            return Error(AppErrorCategory::kEndOfStream);
+          }));
+      if (queueFired.has_value()) {
+        co_return queueFired.value();
+      }
+      co_return Error(AppErrorCategory::kOperationAborted);
+    }
+
+    auto Write(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> override {
+      if (cancel.IsTriggered()) {
+        co_return Error(AppErrorCategory::kOperationAborted);
+      }
+      auto extracted = ExtractUdpPayload(packet.Data());
+      if (extracted.has_value()) {
+        std::vector<uint8_t> replyPayload = {0x99, 0x88, 0x81, 0x80};
+        auto reply = BuildUdpReplyPacket(extracted->Meta, replyPayload);
+        if (reply.has_value()) {
+          (void)co_await _ResponsePipe.GetProducer().Put(std::move(*reply));
+        }
+      }
+      co_return ErrorCode{};
+    }
+
+    void ClosePipes() { _ResponsePipe.GetConsumer().DiscardAndClose(); }
+
+  protected:
+    auto DoStart() -> Omni::Fiber::Coroutine<ErrorCode> override { co_return ErrorCode{}; }
+    auto DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> override {
+      ClosePipes();
+      co_return ErrorCode{};
+    }
+
+  private:
+    Omni::Fiber::Pipe<Packet> _ResponsePipe;
+  };
+
+  boost::asio::io_context io;
+  Omni::Fiber::AsioExecutor executor(io.get_executor());
+  Omni::Fiber::Manager manager(executor);
+
+  bool testPassed = false;
+  manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
+    MockDataPlaneCallbacks callbacks;
+    auto mockTun = std::make_shared<MockEndpoint>();
+    auto mockMux = std::make_shared<UdpDynMux>(
+        io.get_executor(), boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
+    auto dnsEndpoint = std::make_shared<EchoDnsPacketEndpoint>();
+
+    auto routingMode = std::make_unique<RoutingModeForTests>(
+        [dnsEndpoint](const ConnectionTracker::ConnectionKey&) -> std::optional<ConnectionTracker::Selector::Action> {
+          return ConnectionTracker::Selector::Action(
+              std::make_unique<VpnClient::Mark>(VpnClient::Mark::DnsForward{dnsEndpoint}));
+        });
+    routingMode->PushEndpoint(mockTun);
+    routingMode->PushUdpDynMux(mockMux);
+
+    auto client = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(routingMode));
+    EXPECT_FALSE(co_await client->Start());
+
+    // Push outbound IPv4 UDP:53 query packet into MockTun
+    const auto clientIp = boost::asio::ip::make_address_v4("192.168.1.50");
+    const auto dnsServerIp = boost::asio::ip::make_address_v4("192.168.1.1");
+    auto queryPkt = BuildUdpReplyPacket(
+        UdpPacketMeta{.SrcAddress = dnsServerIp, .DstAddress = clientIp, .SrcPort = 53, .DstPort = 54321},
+        std::vector<uint8_t>{0x12, 0x34, 0x01, 0x00});
+    EXPECT_TRUE(queryPkt.has_value());
+    mockTun->PushRead(std::move(*queryPkt));
+
+    // Wait for synthesized inbound DNS reply on MockTun
+    Cancel cancel;
+    Packet replyPkt = co_await mockTun->PopWrite(cancel);
+    auto extracted = ExtractUdpPayload(replyPkt.Data());
+    EXPECT_TRUE(extracted.has_value());
+    if (extracted.has_value()) {
+      EXPECT_EQ(std::get<boost::asio::ip::address_v4>(extracted->Meta.SrcAddress), dnsServerIp);
+      EXPECT_EQ(std::get<boost::asio::ip::address_v4>(extracted->Meta.DstAddress), clientIp);
+      EXPECT_EQ(extracted->Meta.SrcPort, 53U);
+      EXPECT_EQ(extracted->Meta.DstPort, 54321U);
+      EXPECT_EQ(extracted->Payload, (std::vector<uint8_t>{0x99, 0x88, 0x81, 0x80}));
+    }
+
+    dnsEndpoint->ClosePipes();
+    EXPECT_FALSE(co_await client->Stop());
     testPassed = true;
     co_return;
   });
