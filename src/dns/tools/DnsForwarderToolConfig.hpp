@@ -9,7 +9,7 @@ inline auto GetDnsForwarderConfig() -> Interface::DnsForwarderConfiguration {
   return Interface::DnsForwarderConfiguration{
       .Listeners =
           {
-              {
+              Interface::DnsListenerConfiguration{
                   .LocalEndpoint =
                       Interface::DnsEndpoint{
                           .Address = Interface::Ip4Address{.Bytes = {127, 0, 0, 1}},

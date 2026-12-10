@@ -101,7 +101,7 @@ Each step is designed to be independently buildable, unit-tested, and reviewed b
   - Define pure interface (`StartListener()`, `StopListener()`, `GetListenerConfiguration()`).
 - [x] **`src/dns/DnsListener.hpp` / `.cpp`**:
   - Inherit `DnsListenerBase` alongside `ServiceBase`.
-- [ ] **`src/dns/DnsEndpointListener.hpp` / `.cpp`**:
+- [x] **`src/dns/DnsEndpointListener.hpp` / `.cpp`**:
   - Derive from `gh::Endpoint`, `DnsListenerBase`, `gh::VpnSplitRule::Callback`, and `std::enable_shared_from_this<DnsEndpointListener>`.
   - Own `_QueryPipe` and `_ResponsePipe` (`Omni::Fiber::Pipe<Packet>`).
   - `Write()` pushes outbound query packets into `_QueryPipe`; `Read()` pops synthesized inbound reply packets from `_ResponsePipe`.
@@ -110,11 +110,10 @@ Each step is designed to be independently buildable, unit-tested, and reviewed b
     - `UDP:53` -> `PolicyRule::DnsForwardRoute{weak_from_this()}`.
     - `TCP/UDP:443` or `TCP:853` -> `_DohAction`.
     - Otherwise -> `std::nullopt` (`ByPassRoute`).
-- [ ] **`src/dns/DnsForwarder.hpp` / `.cpp`**:
-  - Accept optional `std::weak_ptr<VpnSplitRule> dnsCacheSplitRule`.
-  - Store all listeners uniformly in `std::vector<std::shared_ptr<DnsListenerBase>> _Listeners` (adding UDP `DnsListener`s from `config.Listeners` plus `DnsEndpointListener` when `dnsCacheSplitRule` is provided).
-  - Preserve `DohAction` in `GetConfiguration()`.
-- [ ] **Verify**: Extend `src/dns/tests/DnsForwarderTest.cpp` to test `DnsEndpointListener` (`Endpoint::Write` -> `DnsRouter` -> `DnsUpstream` -> `Endpoint::Read` for IPv4 & IPv6, empty UDP `Listeners`, and `Resolve()` for `UDP:53` and DoH actions).
+- [x] **`src/dns/DnsForwarder.hpp` / `.cpp`**:
+  - Configure both UDP (`DnsListenerConfiguration`) and packet-endpoint (`DnsEndpointListenerConfiguration`, carrying `DnsCacheSplitRule` and `DohAction`) listeners uniformly via `DnsForwarderConfiguration::Listeners` (`std::vector<std::variant<DnsListenerConfiguration, DnsEndpointListenerConfiguration>>`).
+  - Store all listeners uniformly in `std::vector<std::shared_ptr<DnsListenerBase>> _Listeners` and return their configurations in `GetConfiguration()`.
+- [x] **Verify**: Extend `src/dns/tests/DnsForwarderTest.cpp` to test `DnsEndpointListener` (`Endpoint::Write` -> `DnsRouter` -> `DnsUpstream` -> `Endpoint::Read` for IPv4 & IPv6, empty UDP `Listeners`, and `Resolve()` for `UDP:53` and DoH actions).
 
 ---
 

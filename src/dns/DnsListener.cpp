@@ -20,7 +20,7 @@ auto DnsListener::GetName() const -> std::string {
   return "DnsListener:" + _LocalEndpoint.address().to_string() + ":" + std::to_string(_LocalEndpoint.port());
 }
 
-auto DnsListener::GetListenerConfiguration() const -> std::optional<Interface::DnsListenerConfiguration> {
+auto DnsListener::GetListenerConfiguration() const -> ListenerConfiguration {
   if (_LocalEndpoint.address().is_v4()) {
     return Interface::DnsListenerConfiguration{
         .LocalEndpoint =

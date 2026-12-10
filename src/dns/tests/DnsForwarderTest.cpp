@@ -7,12 +7,14 @@
 #include "Asio.hpp"
 #include "Cancel.hpp"
 #include "Coroutine.hpp"
+#include "DnsEndpointListener.hpp"
 #include "DnsForwarder.hpp"
 #include "DnsPacket.hpp"
 #include "DnsRouter.hpp"
 #include "DnsUpstream.hpp"
 #include "GetCurrentOmniFiber.hpp"
 #include "Manager.hpp"
+#include "UdpPacketCodec.hpp"
 
 using namespace gh;
 using namespace gh::dns;
@@ -308,7 +310,7 @@ TEST(DnsForwarderIntegrationTest, EndToEndForwardingAndRouting) {
     tempSock.close();
 
     Interface::DnsForwarderConfiguration config{
-        .Listeners = {{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
+        .Listeners = {Interface::DnsListenerConfiguration{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
         .Upstreams = {{"mock", {.ServerEndpoints = {ToDnsEndpoint(mockUpstreamEp)}}}},
         .DefaultRoute = "mock",
     };
@@ -454,7 +456,7 @@ TEST(DnsForwarderTest, ConstructWithMultipleUpstreamsAndDomainRouting) {
     tempSock.close();
 
     Interface::DnsForwarderConfiguration config{
-        .Listeners = {{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
+        .Listeners = {Interface::DnsListenerConfiguration{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
         .Upstreams =
             {
                 {"default_upstream", {.ServerEndpoints = {ToDnsEndpoint(defaultMockEp)}}},
@@ -529,7 +531,8 @@ TEST(DnsForwarderTest, ExposeConfigurationOfForwarderAndComponents) {
     boost::asio::ip::udp::endpoint srv3(boost::asio::ip::make_address_v4("10.0.0.1"), 53);
 
     Interface::DnsForwarderConfiguration initConfig{
-        .Listeners = {{.LocalEndpoint = ToDnsEndpoint(ep1)}, {.LocalEndpoint = ToDnsEndpoint(ep2)}},
+        .Listeners = {Interface::DnsListenerConfiguration{.LocalEndpoint = ToDnsEndpoint(ep1)},
+                      Interface::DnsListenerConfiguration{.LocalEndpoint = ToDnsEndpoint(ep2)}},
         .Upstreams =
             {
                 {"u1", {.ServerEndpoints = {ToDnsEndpoint(srv1), ToDnsEndpoint(srv2)}}},
@@ -554,13 +557,18 @@ TEST(DnsForwarderTest, ExposeConfigurationOfForwarderAndComponents) {
     bool foundEp1 = false;
     bool foundEp2 = false;
     for (const auto& l : config.Listeners) {
-      if (l.LocalEndpoint.Port == 53051) {
+      const auto* udpListener = std::get_if<Interface::DnsListenerConfiguration>(&l);
+      EXPECT_NE(udpListener, nullptr);
+      if (udpListener == nullptr) {
+        continue;
+      }
+      if (udpListener->LocalEndpoint.Port == 53051) {
         foundEp1 = true;
-        EXPECT_EQ(std::get<Interface::Ip4Address>(l.LocalEndpoint.Address).Bytes,
+        EXPECT_EQ(std::get<Interface::Ip4Address>(udpListener->LocalEndpoint.Address).Bytes,
                   (std::array<uint8_t, 4>{127, 0, 0, 1}));
-      } else if (l.LocalEndpoint.Port == 53052) {
+      } else if (udpListener->LocalEndpoint.Port == 53052) {
         foundEp2 = true;
-        EXPECT_EQ(std::get<Interface::Ip4Address>(l.LocalEndpoint.Address).Bytes,
+        EXPECT_EQ(std::get<Interface::Ip4Address>(udpListener->LocalEndpoint.Address).Bytes,
                   (std::array<uint8_t, 4>{127, 0, 0, 1}));
       }
     }
@@ -672,7 +680,7 @@ TEST(DnsForwarderIntegrationTest, HandleMultipleSequentialQueries) {
     tempSock.close();
 
     Interface::DnsForwarderConfiguration config{
-        .Listeners = {{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
+        .Listeners = {Interface::DnsListenerConfiguration{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
         .Upstreams = {{"mock", {.ServerEndpoints = {ToDnsEndpoint(mockUpstreamEp)}}}},
         .DefaultRoute = "mock",
     };
@@ -800,7 +808,7 @@ TEST(DnsForwarderCallbacksTest, NotifyAAndAaaaQueriesWithResults) {
     tempSock.close();
 
     Interface::DnsForwarderConfiguration config{
-        .Listeners = {{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
+        .Listeners = {Interface::DnsListenerConfiguration{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
         .Upstreams = {{"test_upstream", {.ServerEndpoints = {ToDnsEndpoint(mockEp)}}}},
         .DefaultRoute = "test_upstream",
     };
@@ -898,7 +906,7 @@ TEST(DnsForwarderCallbacksTest, NotifyUnroutedQueryWithEmptyResults) {
     tempSock.close();
 
     Interface::DnsForwarderConfiguration config{
-        .Listeners = {{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
+        .Listeners = {Interface::DnsListenerConfiguration{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
         .Upstreams = {},
     };
 
@@ -961,7 +969,7 @@ TEST(DnsForwarderCallbacksTest, NonAOrAaaaQueryDoesNotTriggerCallback) {
     tempSock.close();
 
     Interface::DnsForwarderConfiguration config{
-        .Listeners = {{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
+        .Listeners = {Interface::DnsListenerConfiguration{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
         .Upstreams = {},
     };
 
@@ -1021,7 +1029,7 @@ TEST(DnsForwarderTest, BindsAndUnbindsVpnSplitRuleCallbacksOnStartAndStop) {
     boost::asio::ip::udp::endpoint srv2(boost::asio::ip::make_address_v4("10.0.0.1"), 53);
 
     Interface::DnsForwarderConfiguration initConfig{
-        .Listeners = {{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
+        .Listeners = {Interface::DnsListenerConfiguration{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
         .Upstreams =
             {
                 {"bypass_dns",
@@ -1146,7 +1154,7 @@ TEST(DnsForwarderIntegrationTest, PreservesRawWireBytesAndCompressionPointers) {
     tempSock.close();
 
     Interface::DnsForwarderConfiguration config{
-        .Listeners = {{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
+        .Listeners = {Interface::DnsListenerConfiguration{.LocalEndpoint = ToDnsEndpoint(forwarderBindEp)}},
         .Upstreams = {{"mock", {.ServerEndpoints = {ToDnsEndpoint(mockEp)}}}},
         .DefaultRoute = "mock",
     };
@@ -1210,6 +1218,197 @@ TEST(DnsForwarderIntegrationTest, PreservesRawWireBytesAndCompressionPointers) {
     co_await (co_await Omni::Fiber::GetCurrentOmniFiber()).Join(mockFiber);
     clientSock.close();
     co_await forwarder->Stop();
+
+    testPassed = true;
+    co_return;
+  });
+
+  ioContext.run();
+  EXPECT_TRUE(testPassed);
+}
+
+TEST(DnsForwarderTest, DnsEndpointListenerRoundTripAndDohPolicy) {
+  boost::asio::io_context ioContext;
+  Omni::Fiber::AsioExecutor executor(ioContext.get_executor());
+  Omni::Fiber::Manager manager(executor);
+
+  bool testPassed = false;
+
+  manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
+    // Mock upstream DNS server returning a fixed A response (1.2.3.4)
+    boost::asio::ip::udp::socket mockSocket(ioContext.get_executor());
+    boost::asio::ip::udp::endpoint mockEp(boost::asio::ip::address_v4::loopback(), 0);
+    mockSocket.open(mockEp.protocol());
+    mockSocket.bind(mockEp);
+    mockEp = mockSocket.local_endpoint();
+
+    auto mockFiber = (co_await Omni::Fiber::GetCurrentOmniFiber()).Spawn(
+        "mock_upstream", [&mockSocket]() -> Omni::Fiber::Coroutine<void> {
+          for (int i = 0; i < 2; ++i) {
+            std::vector<uint8_t> rxBuf(2048);
+            boost::asio::ip::udp::endpoint senderEp;
+            auto [ec, len] = co_await mockSocket.async_receive_from(boost::asio::buffer(rxBuf), senderEp,
+                                                                    Omni::Fiber::AsioUseFiber);
+            if (ec || len < 12) {
+              co_return;
+            }
+            // Minimal valid response for "example.com" A -> 1.2.3.4
+            std::vector<uint8_t> resp = {
+                rxBuf[0], rxBuf[1], // copy upstream TxID
+                0x81,     0x80,     // QR=1, RD=1, RA=1, NoError
+                0x00,     0x01,     // QDCOUNT=1
+                0x00,     0x01,     // ANCOUNT=1
+                0x00,     0x00,     // NSCOUNT=0
+                0x00,     0x00,     // ARCOUNT=0
+                // QNAME: example.com
+                0x07, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0x03, 'c', 'o', 'm', 0x00,
+                0x00, 0x01, // QTYPE=A
+                0x00, 0x01, // QCLASS=IN
+                // Answer: pointer to offset 12, A, IN, TTL=60, RDLEN=4, 1.2.3.4
+                0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04, 1, 2, 3, 4,
+            };
+            co_await mockSocket.async_send_to(boost::asio::buffer(resp), senderEp, Omni::Fiber::AsioUseFiber);
+          }
+        });
+
+    auto vpnSplitRule = std::make_shared<VpnSplitRule>();
+    auto dnsCacheSplitRule = std::make_shared<VpnSplitRule>();
+
+    Interface::DnsForwarderConfiguration initConfig{
+        .Listeners =
+            {
+                Interface::DnsEndpointListenerConfiguration{
+                    .DnsCacheSplitRule = dnsCacheSplitRule,
+                    .DohAction = Interface::PolicyRule::DiscardRoute{},
+                },
+            },
+        .Upstreams =
+            {
+                {"mock", {.ServerEndpoints = {ToDnsEndpoint(mockEp)}, .Action = Interface::PolicyRule::ByPassRoute{}}},
+            },
+        .DefaultRoute = "mock",
+    };
+
+    TestDnsForwarderCallbacks callbacks;
+    auto forwarder =
+        std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(initConfig), callbacks, vpnSplitRule);
+
+    auto errStart = co_await forwarder->Start();
+    EXPECT_FALSE(errStart);
+
+    // 1. Verify GetConfiguration preserves DnsEndpointListenerConfiguration (DnsCacheSplitRule & DohAction)
+    auto activeConfig = forwarder->GetConfiguration();
+    EXPECT_EQ(activeConfig.Listeners.size(), 1u);
+    if (!activeConfig.Listeners.empty()) {
+      const auto* epCfg = std::get_if<Interface::DnsEndpointListenerConfiguration>(&activeConfig.Listeners[0]);
+      EXPECT_NE(epCfg, nullptr);
+      if (epCfg != nullptr) {
+        EXPECT_EQ(epCfg->DnsCacheSplitRule.lock(), dnsCacheSplitRule);
+        EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(epCfg->DohAction));
+      }
+    }
+
+    // 2. Verify dnsCacheSplitRule resolves UDP:53 -> DnsForwardRoute and DoH ports -> DohAction
+    const auto localV4 = boost::asio::ip::make_address_v4("192.168.1.50");
+    const auto remoteV4 = boost::asio::ip::make_address_v4("192.168.1.1");
+    const auto localV6 = boost::asio::ip::make_address_v6("fe80::10");
+    const auto remoteV6 = boost::asio::ip::make_address_v6("fe80::1");
+
+    ConnectionTracker::ConnectionKey v4DnsKey = ConnectionTracker::Ip4UdpKey{
+        .LocalAddress = localV4, .RemoteAddress = remoteV4, .LocalPort = 54000, .RemotePort = 53};
+    ConnectionTracker::ConnectionKey v6DnsKey = ConnectionTracker::Ip6UdpKey{
+        .LocalAddress = localV6, .RemoteAddress = remoteV6, .LocalPort = 54001, .RemotePort = 53};
+    ConnectionTracker::ConnectionKey dohTcpKey = ConnectionTracker::Ip4TcpKey{
+        .LocalAddress = localV4, .RemoteAddress = remoteV4, .LocalPort = 54002, .RemotePort = 443};
+    ConnectionTracker::ConnectionKey dohUdpKey = ConnectionTracker::Ip6UdpKey{
+        .LocalAddress = localV6, .RemoteAddress = remoteV6, .LocalPort = 54003, .RemotePort = 443};
+    ConnectionTracker::ConnectionKey dotTcpKey = ConnectionTracker::Ip4TcpKey{
+        .LocalAddress = localV4, .RemoteAddress = remoteV4, .LocalPort = 54004, .RemotePort = 853};
+    ConnectionTracker::ConnectionKey otherKey = ConnectionTracker::Ip4UdpKey{
+        .LocalAddress = localV4, .RemoteAddress = remoteV4, .LocalPort = 54005, .RemotePort = 123};
+
+    auto v4Action = dnsCacheSplitRule->Resolve(v4DnsKey);
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DnsForwardRoute>(v4Action));
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DnsForwardRoute>(dnsCacheSplitRule->Resolve(v6DnsKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(dnsCacheSplitRule->Resolve(dohTcpKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(dnsCacheSplitRule->Resolve(dohUdpKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(dnsCacheSplitRule->Resolve(dotTcpKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(dnsCacheSplitRule->Resolve(otherKey)));
+
+    auto weakListener = std::get<Interface::PolicyRule::DnsForwardRoute>(v4Action).Listener;
+    auto listener = weakListener.lock();
+    EXPECT_NE(listener, nullptr);
+    if (!listener) {
+      co_return;
+    }
+
+    // Build a raw DNS query for example.com (TxID 0x1337)
+    const std::vector<uint8_t> queryWire = {
+        0x13, 0x37, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x07, 'e',  'x',  'a',  'm',  'p',  'l',  'e',  0x03, 'c',  'o',  'm',  0x00,
+        0x00, 0x01, 0x00, 0x01,
+    };
+
+    Cancel cancel;
+
+    // 3. IPv4 UDP:53 round-trip through Endpoint::Write -> Endpoint::Read
+    auto v4QueryPkt = BuildUdpReplyPacket(
+        UdpPacketMeta{.SrcAddress = remoteV4, .DstAddress = localV4, .SrcPort = 53, .DstPort = 54000}, queryWire);
+    EXPECT_TRUE(v4QueryPkt.has_value());
+    auto errWriteV4 = co_await listener->Write(*v4QueryPkt, cancel);
+    EXPECT_FALSE(errWriteV4);
+
+    Packet v4ReplyPkt;
+    auto errReadV4 = co_await listener->Read(v4ReplyPkt, cancel);
+    EXPECT_FALSE(errReadV4);
+    auto v4ReplyExtracted = ExtractUdpPayload(v4ReplyPkt.Data());
+    EXPECT_TRUE(v4ReplyExtracted.has_value());
+    if (v4ReplyExtracted.has_value()) {
+      EXPECT_EQ(std::get<boost::asio::ip::address_v4>(v4ReplyExtracted->Meta.SrcAddress), remoteV4);
+      EXPECT_EQ(std::get<boost::asio::ip::address_v4>(v4ReplyExtracted->Meta.DstAddress), localV4);
+      EXPECT_EQ(v4ReplyExtracted->Meta.SrcPort, 53U);
+      EXPECT_EQ(v4ReplyExtracted->Meta.DstPort, 54000U);
+      auto parsedResp = DnsPacket::Parse(v4ReplyExtracted->Payload);
+      EXPECT_TRUE(parsedResp.has_value());
+      if (parsedResp.has_value()) {
+        EXPECT_EQ(parsedResp->Header.Id, 0x1337U);
+        EXPECT_EQ(parsedResp->Answers.size(), 1U);
+      }
+    }
+
+    // 4. IPv6 UDP:53 round-trip through Endpoint::Write -> Endpoint::Read
+    auto v6QueryPkt = BuildUdpReplyPacket(
+        UdpPacketMeta{.SrcAddress = remoteV6, .DstAddress = localV6, .SrcPort = 53, .DstPort = 54001}, queryWire);
+    EXPECT_TRUE(v6QueryPkt.has_value());
+    auto errWriteV6 = co_await listener->Write(*v6QueryPkt, cancel);
+    EXPECT_FALSE(errWriteV6);
+
+    Packet v6ReplyPkt;
+    auto errReadV6 = co_await listener->Read(v6ReplyPkt, cancel);
+    EXPECT_FALSE(errReadV6);
+    auto v6ReplyExtracted = ExtractUdpPayload(v6ReplyPkt.Data());
+    EXPECT_TRUE(v6ReplyExtracted.has_value());
+    if (v6ReplyExtracted.has_value()) {
+      EXPECT_EQ(std::get<boost::asio::ip::address_v6>(v6ReplyExtracted->Meta.SrcAddress), remoteV6);
+      EXPECT_EQ(std::get<boost::asio::ip::address_v6>(v6ReplyExtracted->Meta.DstAddress), localV6);
+      EXPECT_EQ(v6ReplyExtracted->Meta.SrcPort, 53U);
+      EXPECT_EQ(v6ReplyExtracted->Meta.DstPort, 54001U);
+      auto parsedResp = DnsPacket::Parse(v6ReplyExtracted->Payload);
+      EXPECT_TRUE(parsedResp.has_value());
+      if (parsedResp.has_value()) {
+        EXPECT_EQ(parsedResp->Header.Id, 0x1337U);
+        EXPECT_EQ(parsedResp->Answers.size(), 1U);
+      }
+    }
+
+    // 5. Stop DnsForwarder -> unregisters callback, expires weak_ptr, closes Read()
+    listener.reset();
+    co_await forwarder->Stop();
+    EXPECT_TRUE(weakListener.expired());
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(dnsCacheSplitRule->Resolve(v4DnsKey)));
+
+    mockSocket.close();
+    co_await (co_await Omni::Fiber::GetCurrentOmniFiber()).Join(mockFiber);
 
     testPassed = true;
     co_return;

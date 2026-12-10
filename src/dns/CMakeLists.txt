@@ -13,6 +13,7 @@ foreach(suffix "" "-asan")
     DnsRouter.cpp
     DnsUpstream.cpp
     DnsListener.cpp
+    DnsEndpointListener.cpp
     DnsForwarder.cpp
   )
 

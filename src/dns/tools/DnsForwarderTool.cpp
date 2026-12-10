@@ -41,7 +41,11 @@ void PrintConfiguration(const gh::Interface::DnsForwarderConfiguration& config) 
   std::cout << "========================================\n";
   std::cout << "Inbound Listeners:\n";
   for (const auto& listener : config.Listeners) {
-    std::cout << "  - " << FormatEndpoint(listener.LocalEndpoint) << "\n";
+    if (const auto* udpListener = std::get_if<gh::Interface::DnsListenerConfiguration>(&listener)) {
+      std::cout << "  - " << FormatEndpoint(udpListener->LocalEndpoint) << "\n";
+    } else if (std::holds_alternative<gh::Interface::DnsEndpointListenerConfiguration>(listener)) {
+      std::cout << "  - [Endpoint Listener]\n";
+    }
   }
 
   std::cout << "\nUpstream Resolvers:\n";

@@ -8,6 +8,7 @@
 
 #include <boost/log/trivial.hpp>
 
+#include "DnsEndpointListener.hpp"
 #include "ErrorCode.hpp"
 #include "InterfaceCommonTypes.hpp"
 #include "Utils/Overload.hpp"
@@ -78,9 +79,18 @@ DnsForwarder::DnsForwarder(boost::asio::any_io_executor executor, Interface::Dns
   _Router = std::make_shared<DnsRouter>(std::move(routerConfig), callbacks);
 
   _Listeners.reserve(config.Listeners.size());
-  for (const auto& listenerConfig : config.Listeners) {
-    auto localEndpoint = FromDnsEndpoint(listenerConfig.LocalEndpoint);
-    _Listeners.push_back(std::make_shared<DnsListener>(_Executor, localEndpoint, *_Router));
+  for (auto& listenerConfig : config.Listeners) {
+    std::visit(Overload{
+                   [this](const Interface::DnsListenerConfiguration& udpConfig) -> void {
+                     auto localEndpoint = FromDnsEndpoint(udpConfig.LocalEndpoint);
+                     _Listeners.push_back(std::make_shared<DnsListener>(_Executor, localEndpoint, *_Router));
+                   },
+                   [this](Interface::DnsEndpointListenerConfiguration& endpointConfig) -> void {
+                     _Listeners.push_back(std::make_shared<DnsEndpointListener>(
+                         *_Router, std::move(endpointConfig.DnsCacheSplitRule), std::move(endpointConfig.DohAction)));
+                   },
+               },
+               listenerConfig);
   }
 }
 
@@ -121,9 +131,7 @@ auto DnsForwarder::GetConfiguration() const -> Interface::DnsForwarderConfigurat
 
   config.Listeners.reserve(_Listeners.size());
   for (const auto& listener : _Listeners) {
-    if (auto listenerConfig = listener->GetListenerConfiguration(); listenerConfig.has_value()) {
-      config.Listeners.push_back(std::move(*listenerConfig));
-    }
+    config.Listeners.push_back(listener->GetListenerConfiguration());
   }
 
   config.Upstreams.reserve(_Upstreams.size());
@@ -210,6 +218,7 @@ auto DnsForwarder::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
   for (auto& listener : _Listeners) {
     co_await listener->StopListener();
   }
+  _Listeners.clear();
 
   for (auto& upstream : _Upstreams) {
     co_await upstream->Stop();

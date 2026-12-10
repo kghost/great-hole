@@ -179,6 +179,17 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
 - **Graceful Shutdown (`DoGracefulStop`)**:
   - Closes `_Socket`, canceling pending asynchronous receive operations.
 
+#### Packet-Endpoint Listener (`DnsEndpointListener`)
+- Inherits `gh::Endpoint`, `DnsListenerBase`, `gh::VpnSplitRule::Callback`, and `std::enable_shared_from_this<DnsEndpointListener>`.
+- Owns two internal `Omni::Fiber::Pipe<Packet>` queues (`_QueryPipe` and `_ResponsePipe`):
+  - `Endpoint::Write(packet, cancel)` pushes outbound IPv4/IPv6 + UDP DNS query packets into `_QueryPipe`.
+  - `Endpoint::Read(packet, cancel)` pops synthesized inbound IPv4/IPv6 + UDP DNS reply packets from `_ResponsePipe` (returning `kEndOfStream` on shutdown).
+  - `DoWork()` awaits `_QueryPipe`, extracts the UDP payload via `UdpPacketCodec::ExtractUdpPayload()`, dispatches to `DnsRouter::HandleRequest(payload, responder)`, and inside `responder` builds a swapped inbound reply via `UdpPacketCodec::BuildUdpReplyPacket()` and pushes it into `_ResponsePipe`.
+- Registers itself on `_DnsCacheSplitRule` in `DoStart()` (and unregisters in `DoGracefulStop()`):
+  - `Ip4UdpKey`/`Ip6UdpKey` with `RemotePort == 53` -> `PolicyRule::DnsForwardRoute{weak_from_this()}`.
+  - `Ip4TcpKey`/`Ip6TcpKey` with `RemotePort == 443 || RemotePort == 853`, or `Ip4UdpKey`/`Ip6UdpKey` with `RemotePort == 443` -> configured `DohAction` (`ByPassRoute`, `DiscardRoute`, or `EndpointRoute`).
+  - All other flows -> `std::nullopt` (falls back to `ByPassRoute`).
+
 ---
 
 ### 3.3 Routing & Request Execution Engine (`DnsRouter`)
@@ -287,7 +298,7 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
   - Instantiates `DnsUpstream` instances for each key-value pair in `config.Upstreams`, forwarding `upstreamConfig.Action` (`PolicyRule::RoutingAction`).
   - Builds `DnsRouter::Configuration` resolving upstream names to `std::weak_ptr<DnsUpstream>` for the default route (`config.DefaultRoute`) and domain suffix rules (`config.Routes`).
   - Instantiates `DnsRouter` with the prepared configuration and forwarded `callbacks` reference (`DnsForwarderCallbacks&`).
-  - Instantiates `DnsListener` instances for each entry in `config.Listeners`, connecting each listener to `_Router`.
+  - Instantiates `DnsListener` (for `DnsListenerConfiguration`) or `DnsEndpointListener` (for `DnsEndpointListenerConfiguration`, carrying `DnsCacheSplitRule` and `DohAction`) for each entry in `config.Listeners`, connecting each listener to `_Router`.
 - **`VpnSplitRule::Callback` Integration**:
   - Implements `Resolve(const ConnectionTracker::ConnectionKey& key)` to match UDP `LocalPort` (`Ip4UdpKey` / `Ip6UdpKey`) against each `DnsUpstream::GetLocalPort()` and return `upstream->GetAction()`.
   - Registers `*this` with `_VpnSplitRule` via `AddCallback` in `DoStart()` after all upstreams have bound their sockets, and unregisters via `RemoveCallback` in `DoGracefulStop()`.

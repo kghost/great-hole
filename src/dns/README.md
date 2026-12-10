@@ -6,7 +6,7 @@ The `dns` module provides a multi-upstream DNS Forwarder service (`DnsForwarder`
 
 ## Key Features
 
-1. **Standard DNS Server**: Accepts standard DNS queries on configurable listening endpoints (e.g., `127.0.0.1:53`).
+1. **Standard DNS Server & Packet-Endpoint Hijacking**: Accepts standard DNS queries on configurable UDP listening endpoints (e.g., `127.0.0.1:53`) and/or via `DnsEndpointListener` (a `gh::Endpoint` listener wired through `dnsCacheSplitRule` with configurable `DohAction` for DoH/DoT flows).
 2. **Domain-Based Upstream Routing**: Flexible `DnsRouter` that maps query domains (domain suffix matching, exact domain match, default fallback) to distinct `DnsUpstream` instances.
 3. **Fixed Ephemeral Source Ports**: Each `DnsUpstream` binds its UDP socket to local port `0` at construction time. The OS assigns an ephemeral port that remains **fixed for the lifetime of the upstream**, allowing network-layer filters (e.g., WinDivert, TUN, iptables) to identify traffic originating from that upstream.
 4. **OmniFiber Integration**: Fully async execution integrated with GreatHole's `ServiceBase` and `omni-fiber` concurrency framework.

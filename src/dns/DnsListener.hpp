@@ -30,7 +30,7 @@ public:
 
   [[nodiscard]] auto StartListener() -> Omni::Fiber::Coroutine<ErrorCode> override { return Start(); }
   [[nodiscard]] auto StopListener() -> Omni::Fiber::Coroutine<ErrorCode> override { return Stop(); }
-  [[nodiscard]] auto GetListenerConfiguration() const -> std::optional<Interface::DnsListenerConfiguration> override;
+  [[nodiscard]] auto GetListenerConfiguration() const -> ListenerConfiguration override;
 
   auto SendResponse(boost::asio::ip::udp::endpoint sender, std::vector<uint8_t> data) -> Omni::Fiber::Coroutine<void>;
 

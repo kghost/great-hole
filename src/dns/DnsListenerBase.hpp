@@ -1,6 +1,6 @@
 #pragma once
 
-#include <optional>
+#include <variant>
 
 #include "Coroutine.hpp"
 #include "ErrorCode.hpp"
@@ -10,6 +10,9 @@ namespace gh::dns {
 
 class DnsListenerBase {
 public:
+  using ListenerConfiguration =
+      std::variant<Interface::DnsListenerConfiguration, Interface::DnsEndpointListenerConfiguration>;
+
   explicit DnsListenerBase() = default;
   virtual ~DnsListenerBase() = default;
 
@@ -20,7 +23,7 @@ public:
 
   [[nodiscard]] virtual auto StartListener() -> Omni::Fiber::Coroutine<ErrorCode> = 0;
   [[nodiscard]] virtual auto StopListener() -> Omni::Fiber::Coroutine<ErrorCode> = 0;
-  [[nodiscard]] virtual auto GetListenerConfiguration() const -> std::optional<Interface::DnsListenerConfiguration> = 0;
+  [[nodiscard]] virtual auto GetListenerConfiguration() const -> ListenerConfiguration = 0;
 };
 
 } // namespace gh::dns
