@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -39,7 +40,10 @@ public:
   [[nodiscard]] auto GetRoutes() const -> const auto& { return _Routes; }
   [[nodiscard]] auto GetDefaultRoute() const -> const auto& { return _DefaultRoute; }
 
+  using ResponseCallback = std::function<Omni::Fiber::Coroutine<void>(std::vector<uint8_t>)>;
+
   [[nodiscard]] auto Route(const std::string& domain) const -> std::optional<std::shared_ptr<DnsUpstream>>;
+  auto HandleRequest(std::vector<uint8_t> data, ResponseCallback responder) -> Omni::Fiber::Coroutine<void>;
   auto HandleRequest(DnsListener& listener, boost::asio::ip::udp::endpoint sender, std::vector<uint8_t> data)
       -> Omni::Fiber::Coroutine<void>;
 

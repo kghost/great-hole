@@ -20,6 +20,25 @@ auto DnsListener::GetName() const -> std::string {
   return "DnsListener:" + _LocalEndpoint.address().to_string() + ":" + std::to_string(_LocalEndpoint.port());
 }
 
+auto DnsListener::GetListenerConfiguration() const -> std::optional<Interface::DnsListenerConfiguration> {
+  if (_LocalEndpoint.address().is_v4()) {
+    return Interface::DnsListenerConfiguration{
+        .LocalEndpoint =
+            Interface::DnsEndpoint{
+                .Address = Interface::Ip4Address{.Bytes = _LocalEndpoint.address().to_v4().to_bytes()},
+                .Port = _LocalEndpoint.port(),
+            },
+    };
+  }
+  return Interface::DnsListenerConfiguration{
+      .LocalEndpoint =
+          Interface::DnsEndpoint{
+              .Address = Interface::Ip6Address{.Bytes = _LocalEndpoint.address().to_v6().to_bytes()},
+              .Port = _LocalEndpoint.port(),
+          },
+  };
+}
+
 auto DnsListener::SendResponse(boost::asio::ip::udp::endpoint sender, std::vector<uint8_t> data)
     -> Omni::Fiber::Coroutine<void> {
   if (!_Socket.is_open()) {

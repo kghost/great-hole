@@ -137,17 +137,17 @@ auto DnsRouter::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
   co_return ErrorCode{};
 }
 
-auto DnsRouter::HandleRequest(DnsListener& listener, boost::asio::ip::udp::endpoint sender, std::vector<uint8_t> data)
-    -> Omni::Fiber::Coroutine<void> {
-  auto result = co_await _Rpc.Call([this, &listener, data = std::move(data),
-                                    sender]() mutable -> Omni::Fiber::Coroutine<void> {
+auto DnsRouter::HandleRequest(std::vector<uint8_t> data, ResponseCallback responder) -> Omni::Fiber::Coroutine<void> {
+  auto result = co_await _Rpc.Call([this, data = std::move(data),
+                                    responder = std::move(responder)]() mutable -> Omni::Fiber::Coroutine<void> {
     auto& currentFiber = co_await Omni::Fiber::GetCurrentOmniFiber();
     auto cancelToken = std::make_shared<Cancel>();
     uint64_t reqId = ++_NextRequestId;
     std::string fiberName = "DnsRequest-" + std::to_string(reqId);
     auto fiber = currentFiber.Spawn(
         std::move(fiberName),
-        [this, &listener, data = std::move(data), sender, cancelToken]() mutable -> Omni::Fiber::Coroutine<void> {
+        [this, data = std::move(data), responder = std::move(responder),
+         cancelToken]() mutable -> Omni::Fiber::Coroutine<void> {
           auto parseResult = DnsPacket::Parse(std::span<const uint8_t>(data.data(), data.size()));
           if (!parseResult) {
             co_return;
@@ -209,8 +209,8 @@ auto DnsRouter::HandleRequest(DnsListener& listener, boost::asio::ip::udp::endpo
             }
           }
 
-          if (!txBuffer.empty() && !cancelToken->IsTriggered()) {
-            co_await listener.SendResponse(sender, std::move(txBuffer));
+          if (!txBuffer.empty() && !cancelToken->IsTriggered() && responder) {
+            co_await responder(std::move(txBuffer));
           }
         });
 
@@ -219,6 +219,14 @@ auto DnsRouter::HandleRequest(DnsListener& listener, boost::asio::ip::udp::endpo
   if (!result.has_value()) {
     BOOST_LOG_TRIVIAL(error) << "DnsRouter::HandleRequest rpc failed";
   }
+}
+
+auto DnsRouter::HandleRequest(DnsListener& listener, boost::asio::ip::udp::endpoint sender, std::vector<uint8_t> data)
+    -> Omni::Fiber::Coroutine<void> {
+  co_await HandleRequest(std::move(data),
+                         [&listener, sender](std::vector<uint8_t> response) -> Omni::Fiber::Coroutine<void> {
+                           co_await listener.SendResponse(sender, std::move(response));
+                         });
 }
 
 } // namespace gh::dns

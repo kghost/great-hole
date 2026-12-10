@@ -6,6 +6,7 @@
 #include <boost/asio.hpp>
 
 #include "Coroutine.hpp"
+#include "DnsListenerBase.hpp"
 #include "ErrorCode.hpp"
 #include "ServiceBase.hpp"
 
@@ -13,7 +14,7 @@ namespace gh::dns {
 
 class DnsRouter;
 
-class DnsListener : public ServiceBase {
+class DnsListener : public ServiceBase, public DnsListenerBase {
 public:
   explicit DnsListener(boost::asio::any_io_executor executor, boost::asio::ip::udp::endpoint endpoint,
                        DnsRouter& router);
@@ -26,6 +27,10 @@ public:
 
   [[nodiscard]] auto GetName() const -> std::string override;
   [[nodiscard]] auto GetLocalEndpoint() const -> const boost::asio::ip::udp::endpoint& { return _LocalEndpoint; }
+
+  [[nodiscard]] auto StartListener() -> Omni::Fiber::Coroutine<ErrorCode> override { return Start(); }
+  [[nodiscard]] auto StopListener() -> Omni::Fiber::Coroutine<ErrorCode> override { return Stop(); }
+  [[nodiscard]] auto GetListenerConfiguration() const -> std::optional<Interface::DnsListenerConfiguration> override;
 
   auto SendResponse(boost::asio::ip::udp::endpoint sender, std::vector<uint8_t> data) -> Omni::Fiber::Coroutine<void>;
 

@@ -13,9 +13,7 @@ namespace gh {
 
 namespace {
 
-auto MakeWin32Error(DWORD error) -> std::error_code {
-  return {static_cast<int>(error), std::system_category()};
-}
+auto MakeWin32Error(DWORD error) -> std::error_code { return {static_cast<int>(error), std::system_category()}; }
 
 auto ToUtf8(std::wstring_view wstr) -> std::string {
   if (wstr.empty()) {
@@ -24,9 +22,7 @@ auto ToUtf8(std::wstring_view wstr) -> std::string {
   return ToString(wstr).value_or(std::string{});
 }
 
-auto SafeUtf8(const wchar_t* str) -> std::string {
-  return str != nullptr ? ToUtf8(str) : std::string{};
-}
+auto SafeUtf8(const wchar_t* str) -> std::string { return str != nullptr ? ToUtf8(str) : std::string{}; }
 
 auto MapServiceState(DWORD currentState) noexcept -> Interface::ServiceState {
   switch (currentState) {
@@ -111,6 +107,9 @@ auto QueryWindowsService(std::wstring_view serviceName)
   if (QueryServiceStatusEx(service.Get(), SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&status), sizeof(status),
                            &statusBytes) != FALSE) {
     info.State = MapServiceState(status.dwCurrentState);
+    if (status.dwProcessId != 0) {
+      info.ProcessId = status.dwProcessId;
+    }
   }
 
   return info;

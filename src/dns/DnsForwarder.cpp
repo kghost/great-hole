@@ -121,9 +121,9 @@ auto DnsForwarder::GetConfiguration() const -> Interface::DnsForwarderConfigurat
 
   config.Listeners.reserve(_Listeners.size());
   for (const auto& listener : _Listeners) {
-    config.Listeners.push_back(Interface::DnsListenerConfiguration{
-        .LocalEndpoint = ToDnsEndpoint(listener->GetLocalEndpoint()),
-    });
+    if (auto listenerConfig = listener->GetListenerConfiguration(); listenerConfig.has_value()) {
+      config.Listeners.push_back(std::move(*listenerConfig));
+    }
   }
 
   config.Upstreams.reserve(_Upstreams.size());
@@ -134,10 +134,10 @@ auto DnsForwarder::GetConfiguration() const -> Interface::DnsForwarderConfigurat
       serverEndpoints.push_back(ToDnsEndpoint(serverEndpoint));
     }
     config.Upstreams.emplace(upstream->GetUpstreamName(), Interface::DnsUpstreamConfiguration{
-        .ServerEndpoints = std::move(serverEndpoints),
-        .LocalPort = upstream->GetLocalPort(),
-        .Action = upstream->GetAction(),
-    });
+                                                              .ServerEndpoints = std::move(serverEndpoints),
+                                                              .LocalPort = upstream->GetLocalPort(),
+                                                              .Action = upstream->GetAction(),
+                                                          });
   }
 
   const auto& defaultRoute = _Router->GetDefaultRoute();
@@ -177,12 +177,12 @@ auto DnsForwarder::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
     co_return errRouter;
   }
 
-  std::vector<std::shared_ptr<DnsListener>> startedListeners;
+  std::vector<std::shared_ptr<DnsListenerBase>> startedListeners;
   for (auto& listener : _Listeners) {
-    auto err = co_await listener->Start();
+    auto err = co_await listener->StartListener();
     if (err) {
       for (auto& started : startedListeners) {
-        co_await started->Stop();
+        co_await started->StopListener();
       }
       co_await _Router->Stop();
       for (auto& started : startedUpstreams) {
@@ -208,7 +208,7 @@ auto DnsForwarder::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
   }
 
   for (auto& listener : _Listeners) {
-    co_await listener->Stop();
+    co_await listener->StopListener();
   }
 
   for (auto& upstream : _Upstreams) {

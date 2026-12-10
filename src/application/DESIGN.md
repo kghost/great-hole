@@ -9,19 +9,23 @@ This document describes the internal implementation details of the application m
 ### Data Structures
 
 Connections are categorized by keys derived from their protocol and address details (`ConnectionKey = std::variant<Ip4TcpKey, Ip6TcpKey, Ip4UdpKey, Ip6UdpKey, IcmpKey, Icmp6Key>`):
+
 - **`Ip4TcpKey` / `Ip6TcpKey`**: Local & Remote IP address, Local & Remote Port.
 - **`Ip4UdpKey` / `Ip6UdpKey`**: Local & Remote IP address, Local & Remote Port.
 - **`IcmpKey` / `Icmp6Key`**: Local & Remote IP address, ICMP Identifier.
 
 Each tracked connection is stored as a `ConnectionEntryPtr` (`std::shared_ptr<TrackedConnectionEntry>`), where `TrackedConnectionEntry` is a `std::variant` over:
+
 - **`ConnectionEntry<Key>`** (`IsNat = false`): Holds the original `Key` and `State` (`GetOriginalKey()` and `GetReverseKey()` both return `Key`).
 - **`ConnectionNatEntry<Key>`** (`IsNat = true`): Holds both the original outbound `Key` and the SNAT-translated `NatKey` (`GetOriginalKey()` returns `Key`; `GetReverseKey()` returns `NatKey`).
 
 Every active entry is dual-indexed across two `std::set` tables using transparent comparators:
+
 - **`_OutputTable`** (`CompareByOutputKey`): Indexed by `GetOutputKey(*entry)` (`GetOriginalKey()`), used for `ConnectionDirectionOutput` lookups.
 - **`_InputTable`** (`CompareByInputKey`): Indexed by `GetInputKey(*entry)` (`GetReverseKey()`), used for `ConnectionDirectionInput` lookups (matching reverse/reply packets against `NatKey` when SNAT is active).
 
 #### Transparent Comparators
+
 `CompareByOutputKey` and `CompareByInputKey` define `using is_transparent = void`, allowing lookups directly by `ConnectionKey` without allocating a `TrackedConnectionEntry`.
 
 ---
@@ -31,9 +35,11 @@ Every active entry is dual-indexed across two `std::set` tables using transparen
 To prevent memory leaks and handle dead connections, entries are timed out and pruned.
 
 #### Background Pruner Loop
+
 `DoWork()` runs a loop that periodically (every 5 seconds) prunes expired entries from both tables. Each entry tracks its `LastActive` time.
 
 #### Idle Timeouts
+
 - **TCP**:
   - `SynSent`: 60 seconds.
   - `Established`: 1200 seconds.
@@ -41,14 +47,18 @@ To prevent memory leaks and handle dead connections, entries are timed out and p
 - **UDP / ICMP**: 30 seconds.
 
 ##### TCP Bidirectional State Resolution
+
 `TcpEntry` tracks state independently for `OutputDirection` and `InputDirection`:
+
 - If either direction is closing or closed (`kFinSent`, `kFinAcked`, or `kClosed` via RST), the connection timeout resolves to `FinTimeout` (30s).
 - Otherwise, if either direction is established (`kSynAcked`), the connection timeout resolves to `EstablishedTimeout` (1200s).
 - Otherwise, the connection defaults to `SynTimeout` (60s).
 - Receiving RST (`kRst`) in either direction transitions the state to `kClosed`.
 
 #### Lookup-Time Validation & SNAT
+
 When `LookupAndUpdate<Direction>(packet, selector)` is called:
+
 1. It parses the packet into a concrete key and selects `ThisDirectionTable` (`_OutputTable` for output, `_InputTable` for input) and `ThatDirectionTable` (the opposite table).
 2. For normal packets (`PacketType::kRealPacket`):
    - If found in `ThisDirectionTable`, it checks `entry.State.IsExpired(now)` and `entry.State.ConnectionEntryMark->Validate()`.
@@ -61,6 +71,7 @@ When `LookupAndUpdate<Direction>(packet, selector)` is called:
 4. If key parsing fails (e.g. invalid packet), `LookupAndUpdate` returns `std::unexpected` containing the error code.
 
 #### Connection Introspection (`GetConnections`)
+
 `ConnectionTracker::GetConnections()` iterates `_OutputTable` and returns `std::vector<TrackedEntry>`, where each `TrackedEntry` contains only the original outbound key (`GetOutputKey(*entryPtr)`) and the mark description string (`ConnectionEntryMark->GetDescription()`). Translated `NatKey` / SNAT info is not included in `TrackedEntry` or exposed through `VpnClient::GetConnections()` (`gh::Interface::TrackedConnectionInfo`).
 
 ---
@@ -70,14 +81,18 @@ When `LookupAndUpdate<Direction>(packet, selector)` is called:
 `ConnectionTracker` associates incoming ICMP error messages (such as Destination Unreachable) with their corresponding active UDP or TCP connections.
 
 #### Lambda-based Key Parsing
+
 `ParseConnectionKey` is a template method parameterized by `KeyDirection` and a generic callback `function`:
+
 ```cpp
 template <typename KeyDirection>
 static auto ParseConnectionKey(std::span<uint8_t> packet, PacketType type, auto&& function) -> Result;
 ```
+
 Rather than returning a variant (which requires runtime overhead and `std::visit` dispatching), it constructs the concrete key statically (e.g. `Ip4TcpKey`) and invokes `function(parsedKey, packetType, keyExtra)` directly. This avoids variant wrapping/unwrapping and provides compile-time specialization. Returning `Result` (`std::expected<std::shared_ptr<ConnectionMark>, ErrorCode>`) propagates parsing failures cleanly across recursive boundaries (such as ICMP Destination Unreachable payload recursion).
 
 #### ICMP Key Parsing Workflow
+
 1. `ParseConnectionKey` inspects the ICMP payload.
 2. If the ICMP packet is a destination unreachable / error response containing the header of the original packet, the parser extracts the inner payload to resolve the connection key.
 3. The lookup direction is inverted (using `KeyDirection::OppositeDirection`), allowing `LookupAndUpdate` to match the ICMP packet with the correct original session.
@@ -93,6 +108,7 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
 ### `RoutingMode` Architecture (`RoutingMode.hpp`, `RoutingModeTun.hpp/.cpp`, `RoutingModeWinDivert.hpp/.cpp`, `tests/RoutingModeForTests.hpp`)
 
 `RoutingMode` encapsulates all platform-specific endpoint creation, NAT configuration, and direction-aware packet selection:
+
 - **Lifecycle & Factory Hooks**:
   - `AttachConnectionTracker(ConnectionTracker& tracker)`: called in `VpnClient`'s constructor so modes that inspect conntrack directly (such as `RoutingModeWinDivert`) receive a reference without exposing `ConnectionTracker` to platform callers.
   - `CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint>`: pure virtual; creates the per-run or migrated TUN/WinDivert/mock endpoint.
@@ -129,29 +145,43 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
 Sessions are represented by `VpnClientSession`, which manages its state via an explicit `StateMachine` (`State::kNone`, `State::kStarting`, `State::kStartInterrupted`, `State::kRunning`, `State::kStopping`):
 
 #### 1. Registration (`AddEndpoint`)
+
 - Can be called at any time (before `Start()`, while running, or after `Stop()`).
 - Creates a new `VpnClientSession` in state `State::kNone` and inserts the `std::shared_ptr` into `_Sessions` (a `std::set` using `std::owner_less`).
 
 #### 2. Endpoint Start (`StartEndpoint`)
+
 - Requires `VpnClient` to be in `State::kRunning`.
 - Transitions session state `kNone` -> `kStarting` via `ActionStart` and notifies `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Starting`).
 - Creates a `UdpDynMux::Channel` targeting the remote endpoint. If channel creation fails, `OnEndpointStateChanged` (`Failed`) is emitted.
 
 #### 3. Channel Establishment (`OnChannelEstablished`)
+
 - When underlying channel negotiation completes, `OnChannelEstablished` transitions state `kStarting` -> `kRunning` via `ActionStarted`.
 - Initializes `ChannelSideEndpoint` and `SessionPipeline`, then notifies `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Running`).
 
 #### 4. Unexpected Disconnect (`OnChannelClosed` when `kRunning`)
+
 - If the network channel drops while in `kRunning`, `OnChannelClosed` tears down the pipeline and transitions state back to `kStarting` via `ActionStopped`, notifying `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Starting`) to trigger auto-reconnection.
 
 #### 5. Stop & Unregister (`StopEndpoint` / `RemoveEndpoint`)
+
 - `StopEndpoint` transitions state `kRunning` -> `kStopping` via `ActionStop` (or `kStarting` -> `kStartInterrupted` -> `kNone`), notifying `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Stopping`).
 - Erases the channel from `UdpDynMux`, triggering `OnChannelClosed` which transitions `kStopping` -> `kNone` via `ActionStopped` and notifies `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Stopped`).
 - `RemoveEndpoint` requires state `kNone` and erases the session from `_Sessions` (can be called before `Start()`, while running after `StopEndpoint`, or after `Stop()`).
 
 ### Input & Output Packet Routing (`TunSideEndpoint`)
+
 - **Output Path (`TunSideEndpoint::Write`)**: Looks up outgoing packets in `ConnectionTracker::LookupAndUpdate<ConnectionDirectionOutput>` using a stack-allocated `RoutingMode::OutputSelector(_RoutingMode)`. On failure or drop, the packet is dropped; on success, it is routed via the returned `Mark` (`RouteVia`, `Bypass`, `Discard`, etc.).
 - **Input Path (`TunSideEndpoint::Read`)**: Loops on `_Pipe` and looks up packets received from a VPN session via `ConnectionTracker::LookupAndUpdate<ConnectionDirectionInput>` using a stack-allocated `RoutingMode::InputSelector(_RoutingMode, session)`:
   - If `LookupAndUpdate` returns an error (including `kPacketDropped` when `SelectInput` returns `std::nullopt`) or a `Mark::Discard`, the packet is **dropped** and `Read` loops to await the next packet without forwarding it to the TUN/WinDivert endpoint.
   - Otherwise, the packet (reverse-SNATed if matched against a `ConnectionNatEntry`) is delivered to the TUN/WinDivert endpoint.
 
+---
+
+## Generic IP/UDP Packet Codec (`UdpPacketCodec`)
+
+`UdpPacketCodec` (`UdpPacketCodec.hpp/.cpp`) provides a pure-C++, platform-agnostic IPv4/IPv6 + UDP packet extractor and reply builder (no WinDivert or DNS-specific dependencies):
+
+- **`ExtractUdpPayload(std::span<const uint8_t>)`**: Parses non-fragmented IPv4 (checking `IHL`, `TotalLength`, and `MF`/fragment offset bits) and IPv6 (walking standard non-fragment extension headers `HopByHop`, `IPv6Route`, `IPv6Opts`) UDP packets into `UdpPacketMeta` (`SrcAddress`, `DstAddress`, `SrcPort`, `DstPort`) and raw `Payload` bytes.
+- **`BuildUdpReplyPacket(const UdpPacketMeta&, std::span<const uint8_t>)`**: Builds a `Packet` with swapped source/destination addresses and ports, `TTL`/`HopLimit = 64`, pure-C++ RFC 1071 IPv4 header checksum, and IPv4/IPv6 UDP pseudo-header checksum (encoding `0x0000` as `0xFFFF` per RFC 768/8200), enforcing `Packet::kCapacity`.

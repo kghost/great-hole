@@ -8,6 +8,7 @@
 
 #include "Coroutine.hpp"
 #include "DnsListener.hpp"
+#include "DnsListenerBase.hpp"
 #include "DnsRouter.hpp"
 #include "DnsUpstream.hpp"
 #include "ErrorCode.hpp"
@@ -44,7 +45,7 @@ private:
   std::weak_ptr<VpnSplitRule> _VpnSplitRule;
 
   std::shared_ptr<DnsRouter> _Router;
-  std::vector<std::shared_ptr<DnsListener>> _Listeners;
+  std::vector<std::shared_ptr<DnsListenerBase>> _Listeners;
   std::vector<std::shared_ptr<DnsUpstream>> _Upstreams;
 };
 

@@ -13,6 +13,7 @@ foreach(suffix "" "-asan")
   set(app_sources
     ConnectionTracker.cpp
     RoutingModeTun.cpp
+    UdpPacketCodec.cpp
     VpnClient.cpp
   )
 

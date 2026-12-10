@@ -76,6 +76,7 @@ struct WindowsServiceInfo {
   std::string BinaryPath;
   ServiceState State{ServiceState::Unknown};
   bool IsKernelDriver{false};
+  std::optional<ProcessId> ProcessId;
 };
 
 struct WfpCalloutInfo {
@@ -122,10 +123,8 @@ public:
   virtual auto RestoreDnsServers(InterfaceLuid interfaceLuid) -> std::expected<void, std::string> = 0;
 
   // WFP Diagnostics & Service Control
-  virtual auto GetWfpCallouts(bool includeAll = false)
-      -> std::expected<std::vector<WfpCalloutInfo>, std::string> = 0;
-  virtual auto QueryService(const std::string& serviceName)
-      -> std::expected<WindowsServiceInfo, std::string> = 0;
+  virtual auto GetWfpCallouts(bool includeAll = false) -> std::expected<std::vector<WfpCalloutInfo>, std::string> = 0;
+  virtual auto QueryService(const std::string& serviceName) -> std::expected<WindowsServiceInfo, std::string> = 0;
   virtual auto StopService(const std::string& serviceName) -> std::expected<void, std::string> = 0;
 
   // Logging Interface

@@ -117,6 +117,7 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
 `DnsPacket` provides lightweight read-only parsing (over `std::span<const uint8_t>`) for standard DNS wire messages conforming to RFC 1035, plus a minimalist 12-byte error response builder (`MakeErrorResponse`). Forwarded queries and responses are never re-serialized; they pass through as raw wire buffers with only the 2-byte Transaction ID patched in-place.
 
 #### Header Structure & Flags (`DnsHeader`)
+
 - **Fixed Size**: Exactly 12 bytes (`kDnsHeaderSize = 12`).
 - **Fields**:
   - `Id` (16-bit): Transaction Identifier.
@@ -133,6 +134,7 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
   - `GetRCode()`, `SetRCode(DnsRCode)`.
 
 #### Supported Enums
+
 - **`DnsType`**:
   - `A = 1`, `NS = 2`, `CNAME = 5`, `SOA = 6`, `PTR = 12`, `MX = 15`, `TXT = 16`, `AAAA = 28`, `SRV = 33`, `ANY = 255`.
 - **`DnsRCode`**:
@@ -144,10 +146,12 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
   - `Refused = 5`: Query rejected due to policy / no matching route.
 
 #### Record Representations
+
 - **`DnsQuestion`**: `QName` (`std::string`), `QType` (`uint16_t`, default `A`), `QClass` (`uint16_t`, default `1` / `IN`).
 - **`DnsResourceRecord`**: `Name` (`std::string`), `Type` (`uint16_t`), `RClass` (`uint16_t`), `Ttl` (`uint32_t`, default `300`), `RData` (`std::vector<uint8_t>`).
 
 #### Label Compression & Parsing Security
+
 - **Domain Decompression (`ParseDomainName`)**:
   - Handles pointer compression offsets indicated by `(len & 0xC0) == 0xC0`.
   - Enforces `kMaxPointerDepth = 16` recursion/jump limit. Exceeding this limit returns `SysError(ELOOP)` to prevent infinite recursion on malformed cyclic packets.
@@ -158,9 +162,10 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
 
 ---
 
-### 3.2 Inbound Listener Service (`DnsListener`)
+### 3.2 Inbound Listener Interface & UDP Service (`DnsListenerBase`, `DnsListener`)
 
-`DnsListener` is a `gh::ServiceBase` subclass responsible for managing a single local listening socket.
+- **`DnsListenerBase`** (`DnsListenerBase.hpp`): Pure interface (`StartListener()`, `StopListener()`, `GetListenerConfiguration()`) unifying all DNS listener implementations inside `DnsForwarder::_Listeners` without introducing a `ServiceBase` diamond when combined with `gh::Endpoint`.
+- **`DnsListener`**: A `gh::ServiceBase` and `DnsListenerBase` subclass responsible for managing a single local listening UDP socket.
 
 - **Socket Binding (`DoStart`)**:
   - Binds a `boost::asio::ip::udp::socket` to the specified `boost::asio::ip::udp::endpoint` (IPv4 or IPv6).
@@ -199,6 +204,7 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
   5. Fallback: If no suffix rule matches or matched upstreams have expired, attempts to lock and return `_DefaultRoute`.
   6. Returns `std::nullopt` if no valid upstream is found.
 - **Concurrent Request Pipeline (`HandleRequest`)**:
+  - Transport-agnostic overload `HandleRequest(std::vector<uint8_t> data, ResponseCallback responder)` decouples `DnsRouter` from `DnsListener` (`HandleRequest(DnsListener&, endpoint, data)` is a thin wrapper forwarding to `listener.SendResponse`).
   - Uses `Omni::Fiber::RemoteCall _Rpc` to safely submit requests into the router's fiber event loop.
   - Spawns a child fiber named `"DnsRequest-" + std::to_string(reqId)`.
   - Registers the child fiber in `_RequestFibers` alongside a dedicated `Cancel` token.
@@ -274,7 +280,7 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
 
 - **Component Ownership**:
   - `_Router`: `std::shared_ptr<DnsRouter>`.
-  - `_Listeners`: `std::vector<std::shared_ptr<DnsListener>>`.
+  - `_Listeners`: `std::vector<std::shared_ptr<DnsListenerBase>>`.
   - `_Upstreams`: `std::vector<std::shared_ptr<DnsUpstream>>`.
   - `_VpnSplitRule`: `std::weak_ptr<VpnSplitRule>`.
 - **Construction Initialization**:

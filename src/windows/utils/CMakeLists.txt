@@ -10,6 +10,7 @@ foreach(suffix "" "-asan")
 
   set(sources
     AutoHandle.cpp
+    DnsCacheUtils.cpp
     Process.cpp
     Strings.cpp
     WfpInspector.cpp
