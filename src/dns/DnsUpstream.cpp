@@ -1,13 +1,13 @@
 #include "DnsUpstream.hpp"
 
 #include <cstddef>
-#include <exception>
-#include <system_error>
+#include <utility>
 
 #include <boost/log/trivial.hpp>
-#include <boost/system/system_error.hpp>
+#include <boost/system/error_code.hpp>
 
 #include "Event.hpp"
+#include "Utils.hpp"
 
 namespace gh::dns {
 
@@ -20,33 +20,28 @@ DnsUpstream::DnsUpstream(const boost::asio::any_io_executor& executor, std::stri
 DnsUpstream::~DnsUpstream() = default;
 
 auto DnsUpstream::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
-  try {
-    _Socket.open(boost::asio::ip::udp::v4());
-    _Socket.bind(boost::asio::ip::udp::endpoint(boost::asio::ip::udp::v4(), 0));
-  } catch (const boost::system::system_error& e) {
-    BOOST_LOG_TRIVIAL(info) << GetName() << " start failed: " << e.what();
-    if (_Socket.is_open()) {
-      boost::system::error_code ignoreEc;
-      _Socket.close(ignoreEc);
-    }
-    co_return e.code();
-  } catch (const std::system_error& e) {
-    BOOST_LOG_TRIVIAL(info) << GetName() << " start failed: " << e.what();
-    if (_Socket.is_open()) {
-      boost::system::error_code ignoreEc;
-      _Socket.close(ignoreEc);
-    }
-    co_return e.code();
-  } catch (const std::exception& e) {
-    BOOST_LOG_TRIVIAL(info) << GetName() << " start failed: " << e.what();
-    if (_Socket.is_open()) {
-      boost::system::error_code ignoreEc;
-      _Socket.close(ignoreEc);
-    }
-    co_return std::make_error_code(std::errc::io_error);
+  boost::system::error_code ec;
+  _Socket.open(boost::asio::ip::udp::v6(), ec);
+  if (!ec) {
+    _Socket.set_option(boost::asio::ip::v6_only(false), ec);
   }
-
-  _LocalPort = _Socket.local_endpoint().port();
+  if (!ec) {
+    _Socket.bind(boost::asio::ip::udp::endpoint(boost::asio::ip::udp::v6(), 0), ec);
+  }
+  if (!ec) {
+    const auto localEp = _Socket.local_endpoint(ec);
+    if (!ec) {
+      _LocalPort = localEp.port();
+    }
+  }
+  if (ec) {
+    BOOST_LOG_TRIVIAL(info) << GetName() << " start failed: " << ec.message();
+    if (_Socket.is_open()) {
+      boost::system::error_code ignoreEc;
+      _Socket.close(ignoreEc);
+    }
+    co_return ec;
+  }
   co_return ErrorCode{};
 }
 
@@ -147,8 +142,9 @@ auto DnsUpstream::Resolve(std::vector<uint8_t> requestWire, Cancel& cancel)
 
   bool sent = false;
   for (const auto& target : targets) {
+    const boost::asio::ip::udp::endpoint sendTarget(MapToV6(target.address()), target.port());
     auto [err, bytesSent] =
-        co_await _Socket.async_send_to(boost::asio::buffer(requestWire), target, cancel.AsioSlot()());
+        co_await _Socket.async_send_to(boost::asio::buffer(requestWire), sendTarget, cancel.AsioSlot()());
     if (!err) {
       sent = true;
       BOOST_LOG_TRIVIAL(debug) << GetName() << " sent " << bytesSent << " bytes to " << target;

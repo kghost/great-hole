@@ -250,10 +250,10 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
 
 `DnsUpstream` is a `gh::ServiceBase` subclass that encapsulates outbound communication with target upstream DNS servers.
 
-- **Fixed Ephemeral Source Port Socket**:
-  - `DoStart()` opens an IPv4 UDP socket (`boost::asio::ip::udp::v4()`) and binds to local port 0 (`0.0.0.0:0`).
+- **Fixed Ephemeral Source Port Dual-Stack Socket**:
+  - `DoStart()` opens a dual-stack IPv6 UDP socket (`boost::asio::ip::udp::v6()` with `v6_only(false)`) and binds to `[::]:0`.
   - Reads the OS-assigned ephemeral port: `_LocalPort = _Socket.local_endpoint().port()`.
-  - The socket remains open with this exact local port for the entire lifetime of the `DnsUpstream` instance.
+  - The socket remains open with this exact local port for the entire lifetime of the `DnsUpstream` instance, serving both IPv4 (via IPv4-mapped `::ffff:a.b.c.d` addressing in `Resolve()`) and native IPv6 upstream DNS servers while preserving original address types in `GetUpstreamServers()`.
   - Exposes `GetLocalPort() const -> uint16_t` for external inspection and packet-filtering rules.
 - **Transaction Multiplexing**:
   - `_PendingQueries`: Hash map `std::unordered_map<uint16_t, PendingQuery>`:
@@ -366,9 +366,12 @@ src/dns/
 ├── DnsPacket.cpp
 ├── DnsRouter.hpp          # Domain normalization, routing table, and request dispatcher
 ├── DnsRouter.cpp
+├── DnsListenerBase.hpp    # Pure listener lifecycle/config interface unifying UDP & Endpoint listeners
 ├── DnsListener.hpp        # Inbound UDP socket listener service (ServiceBase)
 ├── DnsListener.cpp
-├── DnsUpstream.hpp        # Upstream client service with fixed ephemeral port (ServiceBase)
+├── DnsEndpointListener.hpp # Packet-level gh::Endpoint DNS listener & dnscache VpnSplitRule callback
+├── DnsEndpointListener.cpp
+├── DnsUpstream.hpp        # Dual-stack upstream client service with fixed ephemeral port (ServiceBase)
 ├── DnsUpstream.cpp
 ├── DnsForwarder.hpp       # Composite DNS forwarder service manager (ServiceBase)
 ├── DnsForwarder.cpp

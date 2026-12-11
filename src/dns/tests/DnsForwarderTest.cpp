@@ -1417,3 +1417,189 @@ TEST(DnsForwarderTest, DnsEndpointListenerRoundTripAndDohPolicy) {
   ioContext.run();
   EXPECT_TRUE(testPassed);
 }
+
+TEST(DnsForwarderTest, DualStackUpstreamSupportsIpv6AndIpv4Servers) {
+  boost::asio::io_context ioContext;
+  Omni::Fiber::AsioExecutor executor(ioContext.get_executor());
+  Omni::Fiber::Manager manager(executor);
+
+  bool testPassed = false;
+
+  manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
+    boost::system::error_code v6CheckEc;
+    boost::asio::ip::udp::socket mockV6Socket(ioContext.get_executor());
+    mockV6Socket.open(boost::asio::ip::udp::v6(), v6CheckEc);
+    if (!v6CheckEc) {
+      mockV6Socket.bind(boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0), v6CheckEc);
+    }
+    if (v6CheckEc) {
+      // Host does not have IPv6 loopback enabled; skip IPv6 live socket portion cleanly.
+      testPassed = true;
+      co_return;
+    }
+    const auto mockV6Ep = mockV6Socket.local_endpoint();
+
+    boost::asio::ip::udp::socket mockV4Socket(ioContext.get_executor());
+    mockV4Socket.open(boost::asio::ip::udp::v4());
+    mockV4Socket.bind(boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 0));
+    const auto mockV4Ep = mockV4Socket.local_endpoint();
+
+    auto& currentFiber = co_await Omni::Fiber::GetCurrentOmniFiber();
+    auto v6UpstreamFiber = currentFiber.Spawn("mock_v6_upstream", [&mockV6Socket]() -> Omni::Fiber::Coroutine<void> {
+      std::vector<uint8_t> rxBuf(2048);
+      boost::asio::ip::udp::endpoint senderEp;
+      auto [ec, len] =
+          co_await mockV6Socket.async_receive_from(boost::asio::buffer(rxBuf), senderEp, Omni::Fiber::AsioUseFiber);
+      if (ec || len < 12) {
+        co_return;
+      }
+      std::vector<uint8_t> resp = {
+          rxBuf[0], rxBuf[1], 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+          0x02,     'v',      '6',  0x04, 't',  'e',  's',  't',  0x00, 0x00, 0x01, 0x00, 0x01,
+          0xc0,     0x0c,     0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04, 10, 6, 0, 1,
+      };
+      co_await mockV6Socket.async_send_to(boost::asio::buffer(resp), senderEp, Omni::Fiber::AsioUseFiber);
+    });
+
+    auto v4UpstreamFiber = currentFiber.Spawn("mock_v4_upstream", [&mockV4Socket]() -> Omni::Fiber::Coroutine<void> {
+      std::vector<uint8_t> rxBuf(2048);
+      boost::asio::ip::udp::endpoint senderEp;
+      auto [ec, len] =
+          co_await mockV4Socket.async_receive_from(boost::asio::buffer(rxBuf), senderEp, Omni::Fiber::AsioUseFiber);
+      if (ec || len < 12) {
+        co_return;
+      }
+      std::vector<uint8_t> resp = {
+          rxBuf[0], rxBuf[1], 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+          0x02,     'v',      '4',  0x04, 't',  'e',  's',  't',  0x00, 0x00, 0x01, 0x00, 0x01,
+          0xc0,     0x0c,     0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04, 10, 4, 0, 1,
+      };
+      co_await mockV4Socket.async_send_to(boost::asio::buffer(resp), senderEp, Omni::Fiber::AsioUseFiber);
+    });
+
+    auto vpnSplitRule = std::make_shared<VpnSplitRule>();
+    auto dnsCacheSplitRule = std::make_shared<VpnSplitRule>();
+
+    Interface::DnsForwarderConfiguration config{
+        .Listeners = {Interface::DnsEndpointListenerConfiguration{.DnsCacheSplitRule = dnsCacheSplitRule}},
+        .Upstreams =
+            {
+                {"v6_upstream",
+                 {.ServerEndpoints = {ToDnsEndpoint(mockV6Ep)}, .Action = Interface::PolicyRule::ByPassRoute{}}},
+                {"v4_upstream",
+                 {.ServerEndpoints = {ToDnsEndpoint(mockV4Ep)}, .Action = Interface::PolicyRule::DiscardRoute{}}},
+            },
+        .DefaultRoute = "v4_upstream",
+        .Routes = {{"v6.test", "v6_upstream"}},
+    };
+
+    TestDnsForwarderCallbacks callbacks;
+    auto forwarder =
+        std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(config), callbacks, vpnSplitRule);
+    EXPECT_FALSE(co_await forwarder->Start());
+
+    // Verify GetConfiguration preserves original IPv6 and IPv4 server endpoints and shares single LocalPort per upstream
+    auto activeCfg = forwarder->GetConfiguration();
+    EXPECT_TRUE(activeCfg.Upstreams.contains("v6_upstream"));
+    EXPECT_TRUE(activeCfg.Upstreams.contains("v4_upstream"));
+    if (activeCfg.Upstreams.contains("v6_upstream") && activeCfg.Upstreams.contains("v4_upstream")) {
+      EXPECT_NE(activeCfg.Upstreams.at("v6_upstream").LocalPort, 0U);
+      EXPECT_NE(activeCfg.Upstreams.at("v4_upstream").LocalPort, 0U);
+      EXPECT_EQ(activeCfg.Upstreams.at("v6_upstream").ServerEndpoints.size(), 1U);
+      if (!activeCfg.Upstreams.at("v6_upstream").ServerEndpoints.empty()) {
+        EXPECT_TRUE(std::holds_alternative<Interface::Ip6Address>(
+            activeCfg.Upstreams.at("v6_upstream").ServerEndpoints[0].Address));
+      }
+      EXPECT_EQ(activeCfg.Upstreams.at("v4_upstream").ServerEndpoints.size(), 1U);
+      if (!activeCfg.Upstreams.at("v4_upstream").ServerEndpoints.empty()) {
+        EXPECT_TRUE(std::holds_alternative<Interface::Ip4Address>(
+            activeCfg.Upstreams.at("v4_upstream").ServerEndpoints[0].Address));
+      }
+    }
+
+    const auto localV4 = boost::asio::ip::make_address_v4("192.168.1.50");
+    const auto remoteV4 = boost::asio::ip::make_address_v4("192.168.1.1");
+    ConnectionTracker::ConnectionKey dnsKey = ConnectionTracker::Ip4UdpKey{
+        .LocalAddress = localV4, .RemoteAddress = remoteV4, .LocalPort = 54100, .RemotePort = 53};
+    auto action = dnsCacheSplitRule->Resolve(dnsKey);
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DnsForwardRoute>(action));
+    std::shared_ptr<DnsPacketEndpoint> listener;
+    if (std::holds_alternative<Interface::PolicyRule::DnsForwardRoute>(action)) {
+      listener = std::get<Interface::PolicyRule::DnsForwardRoute>(action).Listener.lock();
+    }
+    EXPECT_NE(listener, nullptr);
+
+    if (listener != nullptr) {
+      Cancel cancel;
+
+      // 1. Query routed to IPv6 upstream ([::1])
+      DnsPacket q6;
+      q6.Header.Id = 0x6001;
+      q6.Questions.push_back(DnsQuestion{.QName = "v6.test", .QType = static_cast<uint16_t>(DnsType::A)});
+      auto pkt6 = BuildUdpReplyPacket(
+          UdpPacketMeta{.SrcAddress = remoteV4, .DstAddress = localV4, .SrcPort = 53, .DstPort = 54100},
+          SerializeTestPacket(q6));
+      EXPECT_TRUE(pkt6.has_value());
+      if (pkt6.has_value()) {
+        EXPECT_FALSE(co_await listener->Write(*pkt6, cancel));
+
+        Packet reply6;
+        EXPECT_FALSE(co_await listener->Read(reply6, cancel));
+        auto ext6 = ExtractUdpPayload(reply6.Data());
+        EXPECT_TRUE(ext6.has_value());
+        if (ext6.has_value()) {
+          auto parsed6 = DnsPacket::Parse(ext6->Payload);
+          EXPECT_TRUE(parsed6.has_value());
+          if (parsed6.has_value()) {
+            EXPECT_EQ(parsed6->Header.Id, 0x6001U);
+            EXPECT_EQ(parsed6->Answers.size(), 1U);
+            if (!parsed6->Answers.empty()) {
+              EXPECT_EQ(parsed6->Answers[0].RData, (std::vector<uint8_t>{10, 6, 0, 1}));
+            }
+          }
+        }
+      }
+
+      // 2. Query routed to IPv4 upstream (127.0.0.1) via dual-stack socket
+      DnsPacket q4;
+      q4.Header.Id = 0x4001;
+      q4.Questions.push_back(DnsQuestion{.QName = "v4.test", .QType = static_cast<uint16_t>(DnsType::A)});
+      auto pkt4 = BuildUdpReplyPacket(
+          UdpPacketMeta{.SrcAddress = remoteV4, .DstAddress = localV4, .SrcPort = 53, .DstPort = 54101},
+          SerializeTestPacket(q4));
+      EXPECT_TRUE(pkt4.has_value());
+      if (pkt4.has_value()) {
+        EXPECT_FALSE(co_await listener->Write(*pkt4, cancel));
+
+        Packet reply4;
+        EXPECT_FALSE(co_await listener->Read(reply4, cancel));
+        auto ext4 = ExtractUdpPayload(reply4.Data());
+        EXPECT_TRUE(ext4.has_value());
+        if (ext4.has_value()) {
+          auto parsed4 = DnsPacket::Parse(ext4->Payload);
+          EXPECT_TRUE(parsed4.has_value());
+          if (parsed4.has_value()) {
+            EXPECT_EQ(parsed4->Header.Id, 0x4001U);
+            EXPECT_EQ(parsed4->Answers.size(), 1U);
+            if (!parsed4->Answers.empty()) {
+              EXPECT_EQ(parsed4->Answers[0].RData, (std::vector<uint8_t>{10, 4, 0, 1}));
+            }
+          }
+        }
+      }
+    }
+
+    listener.reset();
+    co_await forwarder->Stop();
+    mockV6Socket.close();
+    mockV4Socket.close();
+    co_await currentFiber.Join(v6UpstreamFiber);
+    co_await currentFiber.Join(v4UpstreamFiber);
+
+    testPassed = true;
+    co_return;
+  });
+
+  ioContext.run();
+  EXPECT_TRUE(testPassed);
+}
