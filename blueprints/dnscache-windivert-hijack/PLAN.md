@@ -135,17 +135,17 @@ Each step is designed to be independently buildable, unit-tested, and reviewed b
 
 ### Step 6: Windows Platform Wiring (`src/windows`)
 
-- [ ] **`src/windows/Interface.cpp`** & **`src/interface/InterfaceWin32.hpp`**:
+- [x] **`src/windows/Interface.cpp`**:
   - Add `std::shared_ptr<gh::VpnSplitRule> DnsCacheSplitRule;` to `PlatformContext` (created in `StartEngine()` and reset in `StopEngineContext()`).
-  - Expose a clean hook for the upper application to install the `DnsCacheSplitRule` policy on a target `ProcessSequence` (e.g., via `AddProcessPolicy` or a dedicated helper on `PlatformInterfaceWin32`).
-  - Pass `context.DnsCacheSplitRule` to `DnsForwarder` in `StartDnsForwarder()`.
+  - Resolve the `Dnscache` service PID (`QueryWindowsService(L"Dnscache")`) and `ProcessSequence` (`GetProcessSequence`) in `StartVpn()` and bind `PolicyRule::VpnSplitRoute{context.DnsCacheSplitRule}` (`PolicyScope::SingleProcess`) directly in `PolicyEngine` (zero new methods required on `PlatformInterfaceWin32`).
+  - Assert `config.Listeners.empty()` in Windows `PlatformImpl::StartDnsForwarder()` and insert `DnsEndpointListenerConfiguration{.DnsCacheSplitRule = context.DnsCacheSplitRule}` so Windows uses WinDivert `DnsEndpointListener` only.
   - Call `FlushWindowsDnsCache()` on `StartDnsForwarder()`, `StopDnsForwarder()`, `StartVpn()`, `StopVpn()`, and `StopEngineContext()`.
 
 ---
 
 ### Step 7: Documentation Updates & Manual Integration Verification
 
-- [ ] Update `DESIGN.md` (and `README.md` for public API additions) in `src/interface`, `src/windows/utils`, `src/windows/policy`, `src/dns`, `src/application`, and `src/windows`.
+- [x] Update `DESIGN.md` (and `README.md` for public API additions) in `src/interface`, `src/windows/utils`, `src/windows/policy`, `src/dns`, `src/application`, and `src/windows`.
 - [ ] Manual Windows integration verification:
   1. Start VPN + `DnsForwarder` **without** calling `OverrideDnsServers`; confirm `ipconfig /all` keeps original adapter DNS servers.
   2. Run `Resolve-DnsName` for routed & default domains (testing both LAN router IPv4 DNS and IPv6 DNS); verify `OnDnsQueryResult` fires and responses arrive via `DnsUpstream`.
