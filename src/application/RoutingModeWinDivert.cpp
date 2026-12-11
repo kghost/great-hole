@@ -203,8 +203,8 @@ auto RoutingModeWinDivert::WinDivertRouteOutbound(Packet& packet) -> WinDivertRo
   if (result.error() == Error(AppMinorErrorCategory::kPacketDropped)) {
     return WinDivertRouteCallback::Result::Discard;
   }
-  BOOST_LOG_TRIVIAL(warning) << "WinDivert: LookupAndUpdate bypass failed: " << result.error().message();
-  return WinDivertRouteCallback::Result::Normal;
+  BOOST_LOG_TRIVIAL(debug) << "WinDivert: LookupAndUpdate unsupported packet, bypassing: " << result.error().message();
+  return WinDivertRouteCallback::Result::Bypass;
 }
 
 auto RoutingModeWinDivert::WinDivertRouteInbound(Packet& packet) -> std::optional<InterfaceIndex> {

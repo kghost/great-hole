@@ -220,4 +220,41 @@ TEST(RoutingModeTest, WinDivertModeDnsForwardRouteAndLocalSubnet) {
   ASSERT_NE(fallbackMark, nullptr);
   EXPECT_TRUE(std::holds_alternative<VpnClient::Mark::Bypass>(fallbackMark->GetValue()));
 }
+
+TEST(RoutingModeTest, WinDivertModeUnsupportedPacketBypass) {
+  boost::asio::io_context io;
+  ConnectionTracker tracker(io.get_executor());
+  StubPolicyResolver resolver;
+  StubAddressMonitor addrMonitor;
+  addrMonitor.Result = WindowsLocalAddressMonitor::IpAddressInfo{.PrefixLength = 64, .InterfaceIndex = 1};
+  auto splitRule = std::make_shared<VpnSplitRule>();
+  auto session = MakeTestSession();
+
+  RoutingModeWinDivert mode(resolver, splitRule, addrMonitor);
+  mode.AttachConnectionTracker(tracker);
+  std::array<Interface::IpAddress, 2> addrs = {
+      Interface::Ip4Address{{10, 0, 0, 2}},
+      Interface::Ip6Address{{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2}},
+  };
+  mode.Configure(addrs, 1400);
+  resolver.NextAction = Interface::PolicyRule::EndpointRoute{.Endpoint = session};
+
+  // Unicast ICMPv6 Neighbor Solicitation (Type 135) to link-local gateway fe80::1 -> Result::Bypass (no mark)
+  Packet ndpPacket(64);
+  auto buf = ndpPacket.Data();
+  std::ranges::fill(buf, uint8_t{0});
+  buf[0] = 0x60; // IPv6 version 6
+  buf[4] = 0x00;
+  buf[5] = 24;   // Payload length = 24 (ICMPv6 Neighbor Solicitation)
+  buf[6] = 58;   // NextHeader = ICMPv6
+  buf[7] = 255;  // HopLimit = 255
+  const auto srcLl = boost::asio::ip::make_address_v6("fe80::10").to_bytes();
+  const auto dstLl = boost::asio::ip::make_address_v6("fe80::1").to_bytes();
+  std::ranges::copy(srcLl, buf.begin() + 8);
+  std::ranges::copy(dstLl, buf.begin() + 24);
+  buf[40] = 135; // ICMPv6 Type 135 (Neighbor Solicitation)
+  buf[41] = 0;   // Code 0
+  EXPECT_EQ(mode.WinDivertRouteOutbound(ndpPacket), WinDivertRouteCallback::Result::Bypass);
+  EXPECT_FALSE(ndpPacket.HasMark());
+}
 #endif

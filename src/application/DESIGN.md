@@ -128,8 +128,8 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
   - Owns `_NatContext` (`Ip4Addresses`, `Ip6Addresses`, `Mtu`), configured via `Configure(addresses, mtu)`.
   - Receives `_ConnectionTracker` via `AttachConnectionTracker(ConnectionTracker&)`.
   - Implements `WinDivertRouteCallback` (`WinDivertRouteOutbound` for non-host/loopback/multicast bypass + conntrack output lookup, and `WinDivertRouteInbound` for destination `InterfaceIndex` resolution via `WindowsLocalAddressMonitor`) and `CreateEndpoint(executor)` (`EndpointWinDivert`).
-  - `SelectOutput`: Resolves policy into `Bypass`, `Discard`, `DnsForward{listener}` (no NAT), or `EndpointRoute` with `Snat4`/`Snat6` using `_NatContext.Ip4Addresses[0]` / `Ip6Addresses[0]` (or `Discard` if the address family has no tunnel IP).
-  - `WinDivertRouteOutbound` returns `Result::Normal` with `packet.SetMark(mark)` for both `Mark::RouteVia` and `Mark::DnsForward`.
+  - `SelectOutput`: Resolves policy into `Bypass`, `Discard`, `DnsForward{listener}` (no NAT), or `EndpointRoute` with `Snat4`/`Snat6` using `_NatContext.Ip4Addresses[0]` / `Ip6Addresses[0]` (or `Discard` if the session is expired or the address family has no tunnel IP).
+  - `WinDivertRouteOutbound` returns `Result::Normal` with `packet.SetMark(mark)` for both `Mark::RouteVia` and `Mark::DnsForward`, `Result::Discard` for `kPacketDropped`, and `Result::Bypass` for untracked/unsupported packets (`kUnsupportedPacket`, such as unicast ICMPv6 Neighbor Discovery, IGMP, or IP fragments).
   - `SelectInput`: Returns `std::nullopt` on `_InputTable` misses so unsolicited inbound packets targeting the virtual tunnel IP are dropped without polluting conntrack.
 - **`RoutingModeForTests` (`src/application/tests/RoutingModeForTests.hpp`)**:
   - Injects mock `Endpoint`s (`PushEndpoint`), `UdpDynMux` instances (`PushUdpDynMux`), `Filter` lists (`SetFilters`), and custom `SelectOutput`/`SelectInput` callbacks so `TestVpnClient.cpp` exercises the full `VpnClient` without OS-level TUN or WinDivert dependencies.
