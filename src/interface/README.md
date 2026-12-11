@@ -68,6 +68,9 @@ namespace gh::Interface {
 - **`StopDnsForwarder() -> std::error_code`**: Stops the DNS forwarder.
 - **`GetDnsForwarderConfiguration() -> DnsForwarderConfiguration`**: Retrieves the currently active DNS forwarder configuration.
 
+> [!IMPORTANT]
+> **Lifecycle Ordering Requirement**: The DNS forwarder lifecycle must strictly enclose any active VPN data-plane run — call `StartDnsForwarder()` **before** `StartVpn()`, and call `StopDnsForwarder()` **after** `StopVpn()`. Starting or stopping the DNS forwarder while the VPN data plane is running is unsupported.
+
 ### Logging
 
 - **`SetLogLevel(LogLevel level)`**: Sets the global logging verbosity (`Trace`, `Debug`, `Info`, `Warning`, `Error`, `Fatal`, `Off`).
