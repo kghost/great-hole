@@ -295,6 +295,29 @@ TEST(WinDivertFlowSnifferTest, FlowEventsTcpUdp) {
       EXPECT_EQ(callback.DeletedEvents.size(), 1);
     }
 
+    // 7. IPv6 flag with v4-mapped address normalizes to FlowIp4Key at ingestion
+    {
+      const auto localV4 = boost::asio::ip::make_address_v4("10.0.0.5");
+      const auto localMapped = boost::asio::ip::make_address_v6(boost::asio::ip::v4_mapped, localV4);
+      const auto remoteV6 = boost::asio::ip::make_address_v6("::ffff:8.8.8.8");
+      PushFlowEvent(controller, targetHandle, WINDIVERT_EVENT_SOCKET_BIND, IPPROTO_UDP, localMapped, 9999, remoteV6, 0,
+                    5555, true);
+
+      boost::asio::steady_timer timer(io.get_executor());
+      timer.expires_after(std::chrono::milliseconds(10));
+      co_await timer.async_wait(Omni::Fiber::AsioUseFiber);
+
+      if (callback.EstablishedEvents.size() != 5) {
+        ADD_FAILURE() << "Expected 5 established events, got " << callback.EstablishedEvents.size();
+        co_await sniffer->Stop();
+        co_return;
+      }
+      EXPECT_EQ(callback.EstablishedEvents[4].Process, 5555);
+      WinDivertFlowSnifferCallback::FlowKey expected7 = WinDivertFlowSnifferCallback::FlowIp4Key{
+          .Proto = WinDivertFlowSnifferCallback::Protocol::Ipv4Udp, .LocalAddress = localV4, .LocalPort = 9999};
+      EXPECT_EQ(callback.EstablishedEvents[4].Conn, expected7);
+    }
+
     co_await sniffer->Stop();
     co_return;
   });

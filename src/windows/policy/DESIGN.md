@@ -78,7 +78,8 @@ graph TD
 The `FlowTracker` maps active network connections (represented by connection keys) to their originating Process ID (PID).
 - **Driver Layer & Table Lookups**:
   - Receives socket events via `WinDivertFlowSniffer` (`WINDIVERT_LAYER_SOCKET`).
-  - When `GetPidForConnection` is queried for a connection not present in `_FlowToPid`, `FlowTracker` queries the Windows IP helper tables (`GetExtendedTcpTable` / `GetExtendedUdpTable` for IPv4/IPv6 TCP and UDP) to discover the owning PID on demand and caches it.
+  - At ingestion (`OnFlowEstablished` / `OnFlowDeleted`), any IPv4-mapped `FlowIp6Key` (`::ffff:a.b.c.d`) is normalized to `FlowIp4Key`, and `[::]:port` wildcard `FlowIp6Key` entries also register/erase the corresponding `0.0.0.0:port` `FlowIp4Key` wildcard for dual-stack sockets.
+  - On the datapath (`GetProcessForConnection`), `FlowTracker` performs only single-family `_FlowToProcess` lookups (exact key, then wildcard key), falling back to the matching-family Windows IP helper table (`GetExtendedTcpTable` / `GetExtendedUdpTable`) if missing from cache.
 - **Flow Cache**:
   - Maintains a map: `FlowKey -> ProcessId`.
   - On `OnFlowEstablished`, it adds/updates the mapping.

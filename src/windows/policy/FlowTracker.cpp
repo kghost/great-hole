@@ -60,9 +60,38 @@ auto QueryProcessFromSystemTables(const ConnectionTracker::ConnectionKey& key) -
                                       key.LocalAddress, key.LocalPort);
           },
           [](const ConnectionTracker::IcmpKey&) -> std::optional<Interface::ProcessId> { return std::nullopt; },
-          [](const ConnectionTracker::Icmp6Key&) -> std::optional<Interface::ProcessId> { return std::nullopt; },
+          [&](const ConnectionTracker::Icmp6Key&) -> std::optional<Interface::ProcessId> { return std::nullopt; },
       },
       key);
+}
+
+auto NormalizeFlowKey(const WinDivertFlowSnifferCallback::FlowKey& key) -> WinDivertFlowSnifferCallback::FlowKey {
+  if (const auto* ip6 = std::get_if<WinDivertFlowSnifferCallback::FlowIp6Key>(&key)) {
+    if (ip6->LocalAddress.is_v4_mapped()) {
+      const auto v4Proto = (ip6->Proto == WinDivertFlowSnifferCallback::Protocol::Ipv6Tcp)
+                               ? WinDivertFlowSnifferCallback::Protocol::Ipv4Tcp
+                               : WinDivertFlowSnifferCallback::Protocol::Ipv4Udp;
+      return WinDivertFlowSnifferCallback::FlowIp4Key{
+          .Proto = v4Proto,
+          .LocalAddress = boost::asio::ip::make_address_v4(boost::asio::ip::v4_mapped, ip6->LocalAddress),
+          .LocalPort = ip6->LocalPort};
+    }
+  }
+  return key;
+}
+
+auto ToDualStackWildcardV4Key(const WinDivertFlowSnifferCallback::FlowKey& key)
+    -> std::optional<WinDivertFlowSnifferCallback::FlowKey> {
+  if (const auto* ip6 = std::get_if<WinDivertFlowSnifferCallback::FlowIp6Key>(&key)) {
+    if (ip6->LocalAddress.is_unspecified()) {
+      const auto v4Proto = (ip6->Proto == WinDivertFlowSnifferCallback::Protocol::Ipv6Tcp)
+                               ? WinDivertFlowSnifferCallback::Protocol::Ipv4Tcp
+                               : WinDivertFlowSnifferCallback::Protocol::Ipv4Udp;
+      return WinDivertFlowSnifferCallback::FlowIp4Key{
+          .Proto = v4Proto, .LocalAddress = boost::asio::ip::address_v4::any(), .LocalPort = ip6->LocalPort};
+    }
+  }
+  return std::nullopt;
 }
 
 } // namespace
@@ -104,12 +133,20 @@ auto FlowTracker::GetProcessForConnection(const ConnectionTracker::ConnectionKey
 }
 
 auto FlowTracker::OnFlowEstablished(const FlowKey& key, Interface::ProcessId process) -> Omni::Fiber::Coroutine<void> {
-  _FlowToProcess[key] = process;
+  const auto normalized = NormalizeFlowKey(key);
+  _FlowToProcess[normalized] = process;
+  if (auto v4Wildcard = ToDualStackWildcardV4Key(normalized); v4Wildcard.has_value()) {
+    _FlowToProcess.try_emplace(*v4Wildcard, process);
+  }
   co_return;
 }
 
 auto FlowTracker::OnFlowDeleted(const FlowKey& key) -> Omni::Fiber::Coroutine<void> {
-  _FlowToProcess.erase(key);
+  const auto normalized = NormalizeFlowKey(key);
+  _FlowToProcess.erase(normalized);
+  if (auto v4Wildcard = ToDualStackWildcardV4Key(normalized); v4Wildcard.has_value()) {
+    _FlowToProcess.erase(*v4Wildcard);
+  }
   co_return;
 }
 

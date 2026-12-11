@@ -210,3 +210,58 @@ TEST_F(TestFlowTracker, QuerySystemTablesForLiveSocket) {
   ioContext.run();
   EXPECT_TRUE(testDone);
 }
+
+TEST_F(TestFlowTracker, DualStackAndV4MappedIngestion) {
+  Omni::Fiber::AsioExecutor executor(ioContext.get_executor());
+  Omni::Fiber::Manager manager(executor);
+
+  bool testDone = false;
+
+  manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
+    // 1. V4-mapped FlowIp6Key is normalized to FlowIp4Key at ingestion
+    const auto v4Addr = boost::asio::ip::make_address_v4("192.168.1.50");
+    const WinDivertFlowSnifferCallback::FlowIp6Key mappedV6Key{
+        .Proto = WinDivertFlowSnifferCallback::Protocol::Ipv6Udp,
+        .LocalAddress = boost::asio::ip::make_address_v6(boost::asio::ip::v4_mapped, v4Addr),
+        .LocalPort = 59353};
+    co_await tracker.OnFlowEstablished(mappedV6Key, 7777U);
+
+    const ConnectionTracker::Ip4UdpKey udp4Key{.LocalAddress = v4Addr,
+                                               .RemoteAddress = boost::asio::ip::make_address_v4("8.8.8.8"),
+                                               .LocalPort = 59353,
+                                               .RemotePort = 53};
+    EXPECT_EQ(tracker.GetProcessForConnection(udp4Key), 7777U);
+
+    co_await tracker.OnFlowDeleted(mappedV6Key);
+    EXPECT_FALSE(tracker.GetProcessForConnection(udp4Key).has_value());
+
+    // 2. Wildcard [::]:port populates both FlowIp6Key and FlowIp4Key wildcard at ingestion
+    const WinDivertFlowSnifferCallback::FlowIp6Key wildcard6Key{
+        .Proto = WinDivertFlowSnifferCallback::Protocol::Ipv6Udp,
+        .LocalAddress = boost::asio::ip::address_v6::any(),
+        .LocalPort = 59354};
+    co_await tracker.OnFlowEstablished(wildcard6Key, 8888U);
+
+    const ConnectionTracker::Ip4UdpKey dualStackV4Key{.LocalAddress = v4Addr,
+                                                      .RemoteAddress = boost::asio::ip::make_address_v4("8.8.8.8"),
+                                                      .LocalPort = 59354,
+                                                      .RemotePort = 53};
+    const ConnectionTracker::Ip6UdpKey dualStackV6Key{.LocalAddress = boost::asio::ip::make_address_v6("2001:db8::1"),
+                                                      .RemoteAddress = boost::asio::ip::make_address_v6("2001:4860:4860::8888"),
+                                                      .LocalPort = 59354,
+                                                      .RemotePort = 53};
+    EXPECT_EQ(tracker.GetProcessForConnection(dualStackV4Key), 8888U);
+    EXPECT_EQ(tracker.GetProcessForConnection(dualStackV6Key), 8888U);
+
+    co_await tracker.OnFlowDeleted(wildcard6Key);
+    EXPECT_FALSE(tracker.GetProcessForConnection(dualStackV4Key).has_value());
+    EXPECT_FALSE(tracker.GetProcessForConnection(dualStackV6Key).has_value());
+
+    testDone = true;
+    co_return;
+  });
+
+  ioContext.restart();
+  ioContext.run();
+  EXPECT_TRUE(testDone);
+}

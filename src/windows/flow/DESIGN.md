@@ -2,7 +2,7 @@
 
 ## Internal Architecture
 
-The `WinDivertFlowSniffer` service opens a WinDivert handle at `WINDIVERT_LAYER_FLOW` using the following flag combinations:
+The `WinDivertFlowSniffer` service opens a WinDivert handle at `WINDIVERT_LAYER_SOCKET` using the following flag combinations:
 - `WINDIVERT_FLAG_SNIFF`
 - `WINDIVERT_FLAG_RECV_ONLY`
 
@@ -26,4 +26,4 @@ Parses `WINDIVERT_ADDRESS` flow events for the following protocols, mapping them
 - `IPPROTO_ICMP`: Mapped to `ConnectionTracker::IcmpKey`
 - `IPPROTO_ICMPV6`: Mapped to `ConnectionTracker::Icmp6Key`
 
-IPv4 addresses are read as v4-mapped IPv6 addresses from the flow record, and converted back to standard IPv4 structures if mapped.
+IPv4 addresses are read as v4-mapped IPv6 addresses from the socket record and normalized to `FlowIp4Key` at ingestion (for both `addr.IPv6 == 0` and `addr.IPv6 == 1` events, as well as `BootstrapConnections()`).

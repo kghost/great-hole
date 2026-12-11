@@ -17,6 +17,29 @@
 
 namespace gh {
 
+namespace {
+
+auto MakeFlowKey(WinDivertFlowSnifferCallback::Protocol proto, const boost::asio::ip::address_v4& addr,
+                 uint16_t port) -> WinDivertFlowSnifferCallback::FlowKey {
+  return WinDivertFlowSnifferCallback::FlowIp4Key{.Proto = proto, .LocalAddress = addr, .LocalPort = port};
+}
+
+auto MakeFlowKey(WinDivertFlowSnifferCallback::Protocol proto, const boost::asio::ip::address_v6& addr,
+                 uint16_t port) -> WinDivertFlowSnifferCallback::FlowKey {
+  if (addr.is_v4_mapped()) {
+    const auto v4Proto = (proto == WinDivertFlowSnifferCallback::Protocol::Ipv6Tcp)
+                             ? WinDivertFlowSnifferCallback::Protocol::Ipv4Tcp
+                             : WinDivertFlowSnifferCallback::Protocol::Ipv4Udp;
+    return WinDivertFlowSnifferCallback::FlowIp4Key{
+        .Proto = v4Proto,
+        .LocalAddress = boost::asio::ip::make_address_v4(boost::asio::ip::v4_mapped, addr),
+        .LocalPort = port};
+  }
+  return WinDivertFlowSnifferCallback::FlowIp6Key{.Proto = proto, .LocalAddress = addr, .LocalPort = port};
+}
+
+} // namespace
+
 WinDivertFlowSniffer::WinDivertFlowSniffer(boost::asio::any_io_executor executor,
                                            WinDivertFlowSnifferCallback& callback)
     : _Executor(std::move(executor)), _Callback(callback) {}
@@ -57,8 +80,7 @@ auto WinDivertFlowSniffer::BootstrapConnections() -> Omni::Fiber::Coroutine<void
 
   auto queryTable = [&]<typename QueryParameters>() -> Omni::Fiber::Coroutine<void> {
     for (const auto& [addr, port, pid] : QueryTablePid<QueryParameters>()) {
-      WinDivertFlowSnifferCallback::FlowKey key = typename QueryParameters::KeyType{
-          .Proto = QueryParameters::ResultProtocol, .LocalAddress = addr, .LocalPort = port};
+      WinDivertFlowSnifferCallback::FlowKey key = MakeFlowKey(QueryParameters::ResultProtocol, addr, port);
       auto [iterator, inserted] = seenKeys.insert(key);
       if (inserted) {
         BOOST_LOG_SEV(_Logger, boost::log::trivial::trace)
@@ -197,11 +219,9 @@ auto WinDivertFlowSniffer::DoWork() -> Omni::Fiber::Coroutine<void> {
           return std::nullopt;
         }
       } else {
-        return WinDivertFlowSnifferCallback::FlowIp6Key{.Proto = flow.Protocol == IPPROTO_TCP
-                                                                     ? WinDivertFlowSnifferCallback::Protocol::Ipv6Tcp
-                                                                     : WinDivertFlowSnifferCallback::Protocol::Ipv6Udp,
-                                                        .LocalAddress = local6,
-                                                        .LocalPort = flow.LocalPort};
+        return MakeFlowKey(flow.Protocol == IPPROTO_TCP ? WinDivertFlowSnifferCallback::Protocol::Ipv6Tcp
+                                                        : WinDivertFlowSnifferCallback::Protocol::Ipv6Udp,
+                           local6, flow.LocalPort);
       }
     })();
 
