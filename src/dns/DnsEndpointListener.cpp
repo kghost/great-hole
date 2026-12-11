@@ -34,6 +34,12 @@ DnsEndpointListener::~DnsEndpointListener() {
   if (auto splitRule = _DnsCacheSplitRule.lock()) {
     splitRule->RemoveCallback(*this);
   }
+  if (!_QueryPipe.IsClosed()) {
+    _QueryPipe.GetConsumer().DiscardAndClose();
+  }
+  if (!_ResponsePipe.IsClosed()) {
+    _ResponsePipe.GetConsumer().DiscardAndClose();
+  }
 }
 
 auto DnsEndpointListener::Read(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> {

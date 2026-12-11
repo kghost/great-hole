@@ -122,7 +122,11 @@ public:
   ChannelSideEndpoint(VpnClient& parent, std::shared_ptr<VpnClientSession> session)
       : _Parent(parent), _Name(session->address), _Session(std::move(session)) {}
   ChannelSideEndpoint(VpnClient& parent, std::string name) : _Parent(parent), _Name(std::move(name)) {}
-  ~ChannelSideEndpoint() override = default;
+  ~ChannelSideEndpoint() override {
+    if (!_Pipe.IsClosed()) {
+      _Pipe.GetConsumer().DiscardAndClose();
+    }
+  }
 
   ChannelSideEndpoint(const ChannelSideEndpoint&) = delete;
   auto operator=(const ChannelSideEndpoint&) -> ChannelSideEndpoint& = delete;
@@ -186,7 +190,11 @@ public:
 
   explicit TunSideEndpoint(VpnClient& parent, ConnectionTracker& tracker, RoutingMode& routingMode)
       : _Parent(parent), _ConnectionTracker(tracker), _RoutingMode(routingMode) {}
-  ~TunSideEndpoint() override = default;
+  ~TunSideEndpoint() override {
+    if (!_Pipe.IsClosed()) {
+      _Pipe.GetConsumer().DiscardAndClose();
+    }
+  }
 
   TunSideEndpoint(const TunSideEndpoint&) = delete;
   auto operator=(const TunSideEndpoint&) -> TunSideEndpoint& = delete;
@@ -525,16 +533,7 @@ auto VpnClient::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
   if (err) {
     BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to start TUN pipeline: " << err.message();
     _RunningContext->TunPipeline.reset();
-    for (auto& [weakListener, entry] : _RunningContext->DnsPipelines) {
-    if (entry.DnsPipeline) {
-      co_await entry.DnsPipeline->Stop();
-    }
-    if (entry.ChannelSide) {
-      co_await entry.ChannelSide->Stop();
-    }
-  }
-  _RunningContext->DnsPipelines.clear();
-  co_await _RunningContext->TunSide->Stop();
+    co_await _RunningContext->TunSide->Stop();
     co_await _RunningContext->UdpDynMux->Stop();
     co_await _RunningContext->Tun->Stop();
     co_await _ConnectionTracker->Stop();
@@ -572,6 +571,7 @@ auto VpnClient::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
     co_await _RunningContext->TunPipeline->Stop();
     _RunningContext->TunPipeline.reset();
   }
+  co_await _RunningContext->TunSide->Stop();
 
   for (const auto& session : _Sessions) {
     co_await StopEndpoint(session);
@@ -585,7 +585,6 @@ auto VpnClient::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
     }
   }
   _RunningContext->DnsPipelines.clear();
-  co_await _RunningContext->TunSide->Stop();
   co_await _RunningContext->UdpDynMux->Stop();
   co_await _RunningContext->Tun->Stop();
   co_await _ConnectionTracker->Stop();

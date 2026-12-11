@@ -91,6 +91,9 @@ auto Pipeline::RunDirection(std::shared_ptr<Endpoint> input, std::shared_ptr<End
       if (errWrite == Error(AppErrorCategory::kOperationAborted)) {
         BOOST_LOG_TRIVIAL(info) << std::format("{} write cancelled detected", GetNameWithDirection(direction));
         continue;
+      } else if (errWrite == Error(AppErrorCategory::kEndOfStream)) {
+        BOOST_LOG_TRIVIAL(info) << std::format("{} write EoF detected", GetNameWithDirection(direction));
+        break;
       } else if (IsCritical(errWrite)) {
         BOOST_LOG_TRIVIAL(error) << std::format("{} write error: {}", GetNameWithDirection(direction),
                                                 errWrite.message());

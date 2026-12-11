@@ -1603,3 +1603,17 @@ TEST(DnsForwarderTest, DualStackUpstreamSupportsIpv6AndIpv4Servers) {
   ioContext.run();
   EXPECT_TRUE(testPassed);
 }
+
+TEST(DnsForwarderTest, DestroyUnstartedDnsEndpointListenerDoesNotAbort) {
+  boost::asio::io_context io;
+  auto defaultClient = std::make_shared<DnsUpstream>(
+      io.get_executor(), "default", std::vector<boost::asio::ip::udp::endpoint>{}, Interface::PolicyRule::ByPassRoute{});
+  TestDnsForwarderCallbacks callbacks;
+  DnsRouter router(DnsRouter::Configuration{.DefaultRoute = defaultClient, .Routes = {}}, callbacks);
+  auto dnsCacheSplitRule = std::make_shared<VpnSplitRule>();
+
+  {
+    auto listener = std::make_shared<DnsEndpointListener>(router, dnsCacheSplitRule);
+    EXPECT_EQ(listener->GetName(), "DnsEndpointListener");
+  }
+}
