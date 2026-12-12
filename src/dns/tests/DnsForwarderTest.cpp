@@ -1275,38 +1275,29 @@ TEST(DnsForwarderTest, DnsEndpointListenerRoundTripAndDohPolicy) {
     auto dnsCacheSplitRule = std::make_shared<VpnSplitRule>();
 
     Interface::DnsForwarderConfiguration initConfig{
-        .Listeners =
-            {
-                Interface::DnsEndpointListenerConfiguration{
-                    .DnsCacheSplitRule = dnsCacheSplitRule,
-                    .DohAction = Interface::PolicyRule::DiscardRoute{},
-                },
-            },
+        .Listeners = {Interface::DnsEndpointListenerConfiguration{}},
         .Upstreams =
             {
                 {"mock", {.ServerEndpoints = {ToDnsEndpoint(mockEp)}, .Action = Interface::PolicyRule::ByPassRoute{}}},
             },
         .DefaultRoute = "mock",
+        .DohAction = Interface::PolicyRule::DiscardRoute{},
     };
 
     TestDnsForwarderCallbacks callbacks;
-    auto forwarder =
-        std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(initConfig), callbacks, vpnSplitRule);
+    auto forwarder = std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(initConfig), callbacks,
+                                                    vpnSplitRule, dnsCacheSplitRule);
 
     auto errStart = co_await forwarder->Start();
     EXPECT_FALSE(errStart);
 
-    // 1. Verify GetConfiguration preserves DnsEndpointListenerConfiguration (DnsCacheSplitRule & DohAction)
+    // 1. Verify GetConfiguration preserves DnsEndpointListenerConfiguration tag and DohAction
     auto activeConfig = forwarder->GetConfiguration();
     EXPECT_EQ(activeConfig.Listeners.size(), 1u);
     if (!activeConfig.Listeners.empty()) {
-      const auto* epCfg = std::get_if<Interface::DnsEndpointListenerConfiguration>(&activeConfig.Listeners[0]);
-      EXPECT_NE(epCfg, nullptr);
-      if (epCfg != nullptr) {
-        EXPECT_EQ(epCfg->DnsCacheSplitRule.lock(), dnsCacheSplitRule);
-        EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(epCfg->DohAction));
-      }
+      EXPECT_TRUE(std::holds_alternative<Interface::DnsEndpointListenerConfiguration>(activeConfig.Listeners[0]));
     }
+    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(activeConfig.DohAction));
 
     // 2. Verify dnsCacheSplitRule resolves UDP:53 -> DnsForwardRoute and DoH ports -> DohAction
     const auto localV4 = boost::asio::ip::make_address_v4("192.168.1.50");
@@ -1481,7 +1472,7 @@ TEST(DnsForwarderTest, DualStackUpstreamSupportsIpv6AndIpv4Servers) {
     auto dnsCacheSplitRule = std::make_shared<VpnSplitRule>();
 
     Interface::DnsForwarderConfiguration config{
-        .Listeners = {Interface::DnsEndpointListenerConfiguration{.DnsCacheSplitRule = dnsCacheSplitRule}},
+        .Listeners = {Interface::DnsEndpointListenerConfiguration{}},
         .Upstreams =
             {
                 {"v6_upstream",
@@ -1494,8 +1485,8 @@ TEST(DnsForwarderTest, DualStackUpstreamSupportsIpv6AndIpv4Servers) {
     };
 
     TestDnsForwarderCallbacks callbacks;
-    auto forwarder =
-        std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(config), callbacks, vpnSplitRule);
+    auto forwarder = std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(config), callbacks,
+                                                    vpnSplitRule, dnsCacheSplitRule);
     EXPECT_FALSE(co_await forwarder->Start());
 
     // Verify GetConfiguration preserves original IPv6 and IPv4 server endpoints and shares single LocalPort per upstream

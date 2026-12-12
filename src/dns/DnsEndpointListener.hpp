@@ -38,10 +38,7 @@ public:
   [[nodiscard]] auto StartListener() -> Omni::Fiber::Coroutine<ErrorCode> override { return Start(); }
   [[nodiscard]] auto StopListener() -> Omni::Fiber::Coroutine<ErrorCode> override { return Stop(); }
   [[nodiscard]] auto GetListenerConfiguration() const -> ListenerConfiguration override {
-    return Interface::DnsEndpointListenerConfiguration{
-        .DnsCacheSplitRule = _DnsCacheSplitRule,
-        .DohAction = _DohAction,
-    };
+    return Interface::DnsEndpointListenerConfiguration{};
   }
 
   auto Read(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> override;

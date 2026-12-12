@@ -64,8 +64,8 @@ namespace gh::Interface {
 
 ### DNS Forwarder
 
-- **`StartDnsForwarder(const DnsForwarderConfiguration& config, DnsForwarderCallbacks& callbacks) -> std::error_code`**: Starts the local DNS forwarder with the given listeners, upstream pools, and domain routes. `callbacks` must remain valid until `StopDnsForwarder()` returns.
-  - On Windows, `config.Listeners` must contain either **0** entries (in which case Windows injects a default `DnsEndpointListenerConfiguration` with `DohAction = PolicyRule::ByPassRoute{}`) or **1** `DnsEndpointListenerConfiguration` (allowing callers to configure `DohAction`, while `PlatformImpl` populates `DnsCacheSplitRule` internally; callers should leave `DnsCacheSplitRule` unset). Passing `DnsListenerConfiguration` or more than one listener on Windows returns `std::errc::invalid_argument`.
+- **`StartDnsForwarder(const DnsForwarderConfiguration& config, DnsForwarderCallbacks& callbacks) -> std::error_code`**: Starts the local DNS forwarder with the given listeners, upstream pools, domain routes, and `DohAction`. `callbacks` must remain valid until `StopDnsForwarder()` returns.
+  - On Windows, `config.Listeners` must contain either **0** entries (in which case Windows injects `DnsEndpointListenerConfiguration{}`) or **1** `DnsEndpointListenerConfiguration{}` tag. Passing `DnsListenerConfiguration` or more than one listener on Windows returns `std::errc::invalid_argument`. `config.DohAction` configures the routing action for DoH/DoT ports (default `PolicyRule::ByPassRoute{}`).
 - **`StopDnsForwarder() -> std::error_code`**: Stops the DNS forwarder.
 - **`GetDnsForwarderConfiguration() -> DnsForwarderConfiguration`**: Retrieves the currently active DNS forwarder configuration.
 

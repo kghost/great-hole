@@ -129,10 +129,7 @@ struct DnsListenerConfiguration {
   DnsEndpoint LocalEndpoint;
 };
 
-struct DnsEndpointListenerConfiguration {
-  std::weak_ptr<VpnSplitRule> DnsCacheSplitRule;
-  PolicyRule::RoutingAction DohAction = PolicyRule::ByPassRoute{};
-};
+struct DnsEndpointListenerConfiguration {};
 
 struct DnsUpstreamConfiguration {
   std::vector<DnsEndpoint> ServerEndpoints;
@@ -145,6 +142,7 @@ struct DnsForwarderConfiguration {
   std::unordered_map<std::string, DnsUpstreamConfiguration> Upstreams;
   std::optional<std::string> DefaultRoute;
   std::unordered_map<std::string, std::string> Routes;
+  PolicyRule::RoutingAction DohAction = PolicyRule::ByPassRoute{};
 };
 
 class DnsForwarderCallbacks {

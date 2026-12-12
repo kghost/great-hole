@@ -42,8 +42,9 @@ auto FromDnsEndpoint(const Interface::DnsEndpoint& dnsEndpoint) -> boost::asio::
 } // namespace
 
 DnsForwarder::DnsForwarder(boost::asio::any_io_executor executor, Interface::DnsForwarderConfiguration config,
-                           Interface::DnsForwarderCallbacks& callbacks, std::weak_ptr<VpnSplitRule> vpnSplitRule)
-    : _Executor(std::move(executor)), _VpnSplitRule(std::move(vpnSplitRule)) {
+                           Interface::DnsForwarderCallbacks& callbacks, std::weak_ptr<VpnSplitRule> vpnSplitRule,
+                           std::weak_ptr<VpnSplitRule> dnsCacheSplitRule)
+    : _Executor(std::move(executor)), _VpnSplitRule(std::move(vpnSplitRule)), _DohAction(config.DohAction) {
   std::unordered_map<std::string, std::shared_ptr<DnsUpstream>> upstreamsByName;
   _Upstreams.reserve(config.Upstreams.size());
   for (const auto& [name, upstreamConfig] : config.Upstreams) {
@@ -80,17 +81,17 @@ DnsForwarder::DnsForwarder(boost::asio::any_io_executor executor, Interface::Dns
 
   _Listeners.reserve(config.Listeners.size());
   for (auto& listenerConfig : config.Listeners) {
-    std::visit(Overload{
-                   [this](const Interface::DnsListenerConfiguration& udpConfig) -> void {
-                     auto localEndpoint = FromDnsEndpoint(udpConfig.LocalEndpoint);
-                     _Listeners.push_back(std::make_shared<DnsListener>(_Executor, localEndpoint, *_Router));
-                   },
-                   [this](Interface::DnsEndpointListenerConfiguration& endpointConfig) -> void {
-                     _Listeners.push_back(std::make_shared<DnsEndpointListener>(
-                         *_Router, std::move(endpointConfig.DnsCacheSplitRule), std::move(endpointConfig.DohAction)));
-                   },
-               },
-               listenerConfig);
+    std::visit(
+        Overload{
+            [this](const Interface::DnsListenerConfiguration& udpConfig) -> void {
+              auto localEndpoint = FromDnsEndpoint(udpConfig.LocalEndpoint);
+              _Listeners.push_back(std::make_shared<DnsListener>(_Executor, localEndpoint, *_Router));
+            },
+            [this, &dnsCacheSplitRule](const Interface::DnsEndpointListenerConfiguration& /*endpointConfig*/) -> void {
+              _Listeners.push_back(std::make_shared<DnsEndpointListener>(*_Router, dnsCacheSplitRule, _DohAction));
+            },
+        },
+        listenerConfig);
   }
 }
 
@@ -128,6 +129,8 @@ auto DnsForwarder::Resolve(const ConnectionTracker::ConnectionKey& key) const
 
 auto DnsForwarder::GetConfiguration() const -> Interface::DnsForwarderConfiguration {
   Interface::DnsForwarderConfiguration config;
+
+  config.DohAction = _DohAction;
 
   config.Listeners.reserve(_Listeners.size());
   for (const auto& listener : _Listeners) {

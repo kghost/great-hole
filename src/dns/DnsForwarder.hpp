@@ -21,7 +21,8 @@ namespace gh::dns {
 class DnsForwarder : public ServiceBase, public VpnSplitRule::Callback {
 public:
   explicit DnsForwarder(boost::asio::any_io_executor executor, Interface::DnsForwarderConfiguration config,
-                        Interface::DnsForwarderCallbacks& callbacks, std::weak_ptr<VpnSplitRule> vpnSplitRule);
+                        Interface::DnsForwarderCallbacks& callbacks, std::weak_ptr<VpnSplitRule> vpnSplitRule,
+                        std::weak_ptr<VpnSplitRule> dnsCacheSplitRule = {});
   ~DnsForwarder() override;
 
   DnsForwarder(const DnsForwarder&) = delete;
@@ -43,6 +44,7 @@ protected:
 private:
   boost::asio::any_io_executor _Executor;
   std::weak_ptr<VpnSplitRule> _VpnSplitRule;
+  Interface::PolicyRule::RoutingAction _DohAction;
 
   std::shared_ptr<DnsRouter> _Router;
   std::vector<std::shared_ptr<DnsListenerBase>> _Listeners;

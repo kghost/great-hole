@@ -48,11 +48,13 @@ There is a mismatch between [blueprints/dnscache-windivert-hijack/PLAN.md](../..
 
 ## Resolution
 
-Adopted a variant of Option B while keeping `DnsEndpointListenerConfiguration` unchanged in [src/interface/InterfaceCommonTypes.hpp](../../../../src/interface/InterfaceCommonTypes.hpp):
+Moved `DohAction` onto `DnsForwarderConfiguration` and `DnsCacheSplitRule` out of `DnsEndpointListenerConfiguration` (leaving `DnsEndpointListenerConfiguration` as an empty tag struct):
 
-- Upper apps can pass `DnsEndpointListenerConfiguration{.DohAction = ...}` in `config.Listeners` without constructing or touching `DnsCacheSplitRule` (since `gh::VpnSplitRule` is only forward-declared in `InterfaceCommonTypes.hpp` and `std::weak_ptr<VpnSplitRule>` default-constructs).
-- In [src/windows/Interface.cpp](../../../../src/windows/Interface.cpp), `PlatformImpl::StartDnsForwarder()` removed `assert(config.Listeners.empty())` and now:
-  - Injects a default `DnsEndpointListenerConfiguration{.DnsCacheSplitRule = context.DnsCacheSplitRule}` when `config.Listeners` is empty.
-  - Preserves `DohAction` and fills `DnsCacheSplitRule = context.DnsCacheSplitRule` when `config.Listeners` contains a single `DnsEndpointListenerConfiguration` (making `StartDnsForwarder(GetDnsForwarderConfiguration(), callbacks)` round-trip cleanly).
-  - Returns `std::errc::invalid_argument` for `DnsListenerConfiguration` or multiple listeners on Windows.
+- In [src/interface/InterfaceCommonTypes.hpp](../../../../src/interface/InterfaceCommonTypes.hpp):
+  - `DnsEndpointListenerConfiguration` is an empty tag (`struct DnsEndpointListenerConfiguration {};`), removing `DnsCacheSplitRule` and `DohAction` from it.
+  - `PolicyRule::RoutingAction DohAction = PolicyRule::ByPassRoute{};` is on `DnsForwarderConfiguration`.
+- In [src/dns/DnsForwarder.hpp](../../../../src/dns/DnsForwarder.hpp) / [src/dns/DnsForwarder.cpp](../../../../src/dns/DnsForwarder.cpp) and [src/dns/DnsEndpointListener.hpp](../../../../src/dns/DnsEndpointListener.hpp):
+  - `DnsForwarder` accepts `std::weak_ptr<VpnSplitRule> dnsCacheSplitRule = {}` in its constructor, stores `config.DohAction`, and wires both into `DnsEndpointListener` when `DnsEndpointListenerConfiguration{}` is present in `Listeners`.
+  - `DnsForwarder::GetConfiguration()` preserves `DohAction` and `Listeners` for clean round-tripping.
+- In [src/windows/Interface.cpp](../../../../src/windows/Interface.cpp), `PlatformImpl::StartDnsForwarder()` removed `assert(config.Listeners.empty())`, accepts 0 or 1 `DnsEndpointListenerConfiguration{}` (returning `std::errc::invalid_argument` otherwise), and passes `context.DnsCacheSplitRule` to `DnsForwarder`.
 - Updated [src/interface/README.md](../../../../src/interface/README.md) to document Windows listener rules and `DohAction` configuration.

@@ -415,19 +415,17 @@ auto PlatformImpl::StartDnsForwarder(const DnsForwarderConfiguration& config, Dn
     }
     auto resolvedConfig = config;
     if (resolvedConfig.Listeners.empty()) {
-      resolvedConfig.Listeners.emplace_back(DnsEndpointListenerConfiguration{
-          .DnsCacheSplitRule = context.DnsCacheSplitRule,
-      });
+      resolvedConfig.Listeners.emplace_back(DnsEndpointListenerConfiguration{});
     } else if (resolvedConfig.Listeners.size() == 1 &&
                std::holds_alternative<DnsEndpointListenerConfiguration>(resolvedConfig.Listeners.front())) {
-      std::get<DnsEndpointListenerConfiguration>(resolvedConfig.Listeners.front()).DnsCacheSplitRule =
-          context.DnsCacheSplitRule;
+      // Preserve single DnsEndpointListenerConfiguration tag.
     } else {
       promise.set_value(std::make_error_code(std::errc::invalid_argument));
       co_return;
     }
-    context.DnsForwarder = std::make_shared<gh::dns::DnsForwarder>(_IoContext.get_executor(), std::move(resolvedConfig),
-                                                                   callbacks, context.VpnSplitRule);
+    context.DnsForwarder = std::make_shared<gh::dns::DnsForwarder>(
+        _IoContext.get_executor(), std::move(resolvedConfig), callbacks, context.VpnSplitRule,
+        context.DnsCacheSplitRule);
     auto err = co_await context.DnsForwarder->Start();
     if (err) {
       context.DnsForwarder.reset();
