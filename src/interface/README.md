@@ -51,8 +51,7 @@ namespace gh::Interface {
 
 - **`StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code`**: Initializes core backend services (event loop, policy engine, interface monitor, and data plane context). The caller must ensure `callbacks` remains valid until `StopEngine()` completes (or the `PlatformInterface` is destroyed).
 - **`StopEngine() -> std::error_code`**: Tears down all backend services and releases engine-lifetime resources.
-- **`StartVpn(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryption_key) -> std::error_code`**: Starts the VPN tunnel data plane with the assigned local IP addresses, MTU, and symmetric encryption key.
-- **`StopVpn() -> std::error_code`**: Stops the active VPN data plane while preserving registered endpoints for subsequent `StartVpn()` calls.
+- **`StopVpn() -> std::error_code`**: Stops the active VPN data plane (and DNS forwarder on Windows) while preserving registered endpoints for subsequent VPN starts.
 
 ### VPN Endpoint Management
 
@@ -62,16 +61,6 @@ namespace gh::Interface {
 - **`StartEndpoint(VpnEndpoint endpoint)`** / **`StopEndpoint(VpnEndpoint endpoint)`**: Starts or stops traffic on a registered endpoint.
 - **`GetTrafficStats(VpnEndpoint endpoint) -> std::optional<VpnTrafficStats>`**: Returns current byte/packet counters, tunnel state, and RTT (in ms) for the endpoint, or `std::nullopt` if the handle is expired or inactive.
 
-### DNS Forwarder
-
-- **`StartDnsForwarder(const DnsForwarderConfiguration& config, DnsForwarderCallbacks& callbacks) -> std::error_code`**: Starts the local DNS forwarder with the given listeners, upstream pools, domain routes, and `DohAction`. `callbacks` must remain valid until `StopDnsForwarder()` returns.
-  - On Windows, `config.Listeners` must contain either **0** entries (in which case Windows injects `DnsEndpointListenerConfiguration{}`) or **1** `DnsEndpointListenerConfiguration{}` tag. Passing `DnsListenerConfiguration` or more than one listener on Windows returns `std::errc::invalid_argument`. `config.DohAction` configures the routing action for DoH/DoT ports (default `PolicyRule::ByPassRoute{}`).
-- **`StopDnsForwarder() -> std::error_code`**: Stops the DNS forwarder.
-- **`GetDnsForwarderConfiguration() -> DnsForwarderConfiguration`**: Retrieves the currently active DNS forwarder configuration.
-
-> [!IMPORTANT]
-> **Lifecycle Ordering Requirement**: The DNS forwarder lifecycle must strictly enclose any active VPN data-plane run — call `StartDnsForwarder()` **before** `StartVpn()`, and call `StopDnsForwarder()` **after** `StopVpn()`. Starting or stopping the DNS forwarder while the VPN data plane is running is unsupported.
-
 ### Logging
 
 - **`SetLogLevel(LogLevel level)`**: Sets the global logging verbosity (`Trace`, `Debug`, `Info`, `Warning`, `Error`, `Fatal`, `Off`).
@@ -80,7 +69,13 @@ namespace gh::Interface {
 
 ## 4. Windows Platform Extension (`PlatformInterfaceWin32`)
 
-On `_WIN32`, `PlatformInterface` inherits from `PlatformInterfaceWin32`, adding process-aware routing policy control, runtime introspection, and per-adapter DNS override APIs.
+On `_WIN32`, `PlatformInterface` inherits from `PlatformInterfaceWin32`, adding WinDivert VPN startup with integrated DNS forwarding, process-aware routing policy control, runtime introspection, and per-adapter DNS override APIs.
+
+### WinDivert VPN & DNS Forwarder
+
+- **`StartVpnWinDivert(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryptionKey, const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks) -> std::error_code`**: Starts the local DNS forwarder and the WinDivert-backed VPN tunnel data plane with the assigned local IP addresses, MTU, and symmetric encryption key. `dnsCallbacks` must remain valid until `StopVpn()` (or `StopEngine()`) returns.
+  - `dnsConfig.Listeners` must contain either **0** entries (in which case Windows injects `DnsEndpointListenerConfiguration{}`) or **1** `DnsEndpointListenerConfiguration{}` tag. Passing `DnsListenerConfiguration` or more than one listener returns `std::errc::invalid_argument`. `dnsConfig.DohAction` configures the routing action for DoH/DoT ports (default `PolicyRule::ByPassRoute{}`).
+- **`GetDnsForwarderConfiguration() -> DnsForwarderConfiguration`**: Retrieves the currently active DNS forwarder configuration.
 
 ### Routing Policy Control
 
@@ -182,7 +177,9 @@ void RunExample() {
   };
   std::array<uint8_t, 32> key{ /* encryption key */ };
 
-  if (auto ec = platform->StartVpn(addrs, 1400, key); !ec) {
+  gh::Interface::DnsForwarderConfiguration dnsConfig{ /* upstream pools & routes */ };
+  MyDnsCallbacks dnsCallbacks;
+  if (auto ec = platform->StartVpnWinDivert(addrs, 1400, key, dnsConfig, dnsCallbacks); !ec) {
     platform->StartEndpoint(endpoint);
     // ... active session ...
     platform->StopEndpoint(endpoint);

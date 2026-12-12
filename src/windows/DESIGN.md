@@ -7,7 +7,7 @@ This document details the internal design, architecture, thread boundaries, and 
 ## 1. System Architecture & Threading Model
 
 The GreatHole Windows platform module coordinates interactions between the public platform interface and the underlying async components:
-- **Client Application Thread (Caller)**: Invokes the synchronous control methods of `PlatformInterface` (e.g. `StartEngine`, `StartVpn`, `StopEngine`, `StopVpn`, `AddEndpoint`).
+- **Client Application Thread (Caller)**: Invokes the synchronous control methods of `PlatformInterface` / `PlatformInterfaceWin32` (e.g. `StartEngine`, `StartVpnWinDivert`, `StopEngine`, `StopVpn`, `AddEndpoint`).
 - **C++ Backend (Boost.Asio)**: Intercepts packets, tracks connections, routes VPN packets, and listens for ETW process events. Execution runs sequentially on a single-threaded Boost.Asio event loop to achieve lock-free safety for trackers.
 
 To prevent race conditions, deadlocks, and thread safety violations on core C++ structures, **all platform operations that modify backend state must be executed on the Boost.Asio executor thread.**
@@ -48,13 +48,13 @@ sequenceDiagram
     DP-->>Client: Returns VpnEndpoint (weak_ptr<VpnClientSession>)
 
     Note over Client, Asio: Stage 3: Starting the VPN Data Plane
-    Client->>Impl: StartVpn(addresses, mtu, key)
+    Client->>Impl: StartVpnWinDivert(addresses, mtu, key, dnsConfig, dnsCallbacks)
     Impl->>Queue: Push(lambda task)
     Client->>Client: future.get() (Blocks)
     
     Asio->>Queue: co_await Task
     Queue-->>Asio: Pop Task
-    Asio->>DP: Configure RoutingModeWinDivert & Start(key)
+    Asio->>DP: Start DnsForwarder, Configure RoutingModeWinDivert & Start(key)
     Asio->>Client: promise.set_value() (Unblocks)
     Client-->>Client: Returns std::error_code
 ```
@@ -71,10 +71,9 @@ Located in `src/windows/Interface.cpp`, this is the concrete Windows implementat
 - It implements the virtual interface functions.
 - It instantiates and owns the `boost::asio::io_context` and runs the dedicated Asio runner thread.
 - `StartEngine()` creates `context.VpnSplitRule` and `context.DnsCacheSplitRule` (`std::shared_ptr<gh::VpnSplitRule>`), initializes and starts `PolicyEngine` (passing `context.VpnSplitRule` so `_CurrentProcess` is registered with `PolicyRule::VpnSplitRoute`) and `InterfaceMonitor`, and constructs `context.Client` (`gh::VpnClient` with a `gh::RoutingModeWinDivert` and `context.VpnSplitRule`) once for the engine's lifetime.
-- `StartVpn()` resolves the Windows `Dnscache` service PID (`QueryWindowsService(L"Dnscache")`) and `ProcessSequence` (`GetProcessSequence`) and binds `PolicyRule::VpnSplitRoute{.Rules = context.DnsCacheSplitRule}` (`PolicyScope::SingleProcess`) in `PolicyEngine` before starting `context.Client`.
-- `StartDnsForwarder()` asserts `config.Listeners.empty()`, inserts `DnsEndpointListenerConfiguration{.DnsCacheSplitRule = context.DnsCacheSplitRule}`, constructs `context.DnsForwarder` (`gh::dns::DnsForwarder`) with `context.VpnSplitRule`, starts it, and calls `FlushWindowsDnsCache()`.
-- `FlushWindowsDnsCache()` is also invoked automatically on `StopDnsForwarder()`, `StartVpn()`/`StopVpn()` (when `DnsForwarder` is active), and `StopEngineContext()`.
-- `StopVpn()` stops `context.Client` without destroying it, preserving registered `VpnEndpoint` sessions across `StartVpn()` / `StopVpn()` cycles until `StopEngine()` destroys `context.Client` and resets `context.VpnSplitRule` and `context.DnsCacheSplitRule`.
+- `StartVpnWinDivert()` validates `dnsConfig.Listeners` (allowing 0 or 1 `DnsEndpointListenerConfiguration`, inserting a default `DnsEndpointListenerConfiguration{}` when empty), constructs `context.DnsForwarder` (`gh::dns::DnsForwarder`) with `context.VpnSplitRule` and `context.DnsCacheSplitRule`, starts it, resolves the Windows `Dnscache` service PID (`QueryWindowsService(L"Dnscache")`) and `ProcessSequence` (`GetProcessSequence`), binds `PolicyRule::VpnSplitRoute{.Rules = context.DnsCacheSplitRule}` (`PolicyScope::SingleProcess`) in `PolicyEngine`, starts `context.Client` (rolling back `DnsForwarder` on failure), and calls `FlushWindowsDnsCache()`.
+- `FlushWindowsDnsCache()` is also invoked automatically on `StopVpn()`, `StartVpnWinDivert()` failure rollback, and `StopEngineContext()`.
+- `StopVpn()` stops `context.Client` without destroying it (preserving registered `VpnEndpoint` sessions across `StartVpnWinDivert()` / `StopVpn()` cycles until `StopEngine()` destroys `context.Client` and resets `context.VpnSplitRule` and `context.DnsCacheSplitRule`), then stops and resets `context.DnsForwarder` and calls `FlushWindowsDnsCache()`.
 - `StopEngine()` (and `JoinThread()` in `~PlatformImpl()` if the engine was not already stopped) stops `DnsForwarder`, `Client`, `InterfaceMonitor`, and `PolicyEngine`, resets `VpnSplitRule`, and then calls `gh::UnloadWinDivertDriver()` once all WinDivert handles (`EndpointWinDivert` and `WinDivertFlowSniffer`) are closed so `WinDivert64.sys` is unloaded from kernel memory and unlocked on disk (skipping unload if the service belongs to another binary path or if another process still has an open WinDivert handle). Partial `StartEngine()` failures after `PolicyEngine->Start()` also invoke `gh::UnloadWinDivertDriver()` during rollback.
 
 ### 2.3. Network Interface & DNS Server Control via LUID

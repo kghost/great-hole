@@ -75,11 +75,11 @@ Using `std::weak_ptr` instead of raw pointers or `std::shared_ptr` ensures:
 - **`std::variant`** models closed sum types (`IpAddress`, `PolicyRule::RoutingAction`, `DnsForwarderCallbacks::DnsQueryResult`), enabling exhaustive `std::visit` dispatch inside `application`, `dns`, and `windows/policy`.
 - **`AddressTypes` concept** (`std::same_as<T, Ip4Address> || std::same_as<T, Ip6Address>`) constrains generic address wrappers (`InterfaceAddress<T>`, `DnsInfo<T>`, `IpInterfaceInfo<T>`) to valid IP versions at compile time.
 - **Defaulted `<=>`** on `Ip4Address`, `Ip6Address`, `InterfaceAddress`, `DnsEndpoint`, and `DnsInfo` enables direct use in ordered containers (such as `std::set<InterfaceAddress<AddressType>>`) and equality diffing in `InterfaceMonitor`.
-- **`std::span`** is used in `StartVpn(...)` and `DnsForwarderCallbacks::OnDnsQueryResult(...)` to avoid unnecessary heap allocations across call boundaries.
+- **`std::span`** is used in `StartVpnWinDivert(...)`, `StartVpnWithFd(...)`, and `DnsForwarderCallbacks::OnDnsQueryResult(...)` to avoid unnecessary heap allocations across call boundaries.
 
 ### Error Reporting Split
 
-- Cross-platform lifecycle methods (`StartEngine`, `StopEngine`, `StartVpn`, `StopVpn`, `StartDnsForwarder`, `StopDnsForwarder`) return `std::error_code` to integrate directly with `src/base/ErrorCode` and Boost.Asio / `std::errc` error categories.
+- Cross-platform and data-plane lifecycle methods (`StartEngine`, `StopEngine`, `StartVpnWinDivert`, `StartVpnWithFd`, `MigrateTun`, `StopVpn`) return `std::error_code` to integrate directly with `src/base/ErrorCode` and Boost.Asio / `std::errc` error categories.
 - Windows-specific policy and DNS-override methods (`AddProcessPolicy`, `LaunchWithPolicy`, `OverrideDnsServers`, `RestoreDnsServers`) return `std::expected<T, std::string>` so platform-specific Win32 / ETW / IP Helper diagnostics can be surfaced as human-readable messages.
 
 ### DLL Boundary (`GREAT_HOLE_INTERFACE_API`)
@@ -110,4 +110,4 @@ When modifying or consuming `src/interface`, be aware of the following existing 
 
 - **`TrafficStats::OnBackword`**: The backward traffic counter mutator is spelled `OnBackword` (not `OnBackward`). Renaming it requires updating all callers in `src/application` and `src/core`.
 - **`ProcessInfo::ParentProcess`**: Declared as `std::optional<ProcessSequence> ParentProcess{0};`, which default-initializes to a _present_ optional containing `0` rather than `std::nullopt`. Producers representing a root/unknown parent should explicitly assign `std::nullopt` when appropriate.
-- **Callback Lifetimes**: `CreatePlatform(DataPlaneCallbacks&)` and `StartDnsForwarder(..., DnsForwarderCallbacks&)` accept non-owning references. Both callback base classes disable copy/move semantics to prevent accidental slicing or relocation while registered with asynchronous worker threads.
+- **Callback Lifetimes**: `StartEngine(DataPlaneCallbacks&)` and `StartVpnWinDivert(..., DnsForwarderCallbacks&)` accept non-owning references. Both callback base classes disable copy/move semantics to prevent accidental slicing or relocation while registered with asynchronous worker threads.

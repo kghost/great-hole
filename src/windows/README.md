@@ -12,8 +12,8 @@ The platform interface exposes a synchronous interface to consumers while runnin
 
 On Windows, the platform module enables:
 
-1. **Lifecycle Control**: Starting and stopping the engine (`StartEngine` / `StopEngine`) and VPN data plane (`StartVpn` / `StopVpn`) using WinDivert packet capture.
-2. **Channel Management**: Registering (`AddEndpoint`) and removing (`RemoveEndpoint`) VPN session endpoints as soon as `StartEngine()` is running, persisting across `StartVpn()` / `StopVpn()` cycles, and starting/stopping channels (`StartEndpoint` / `StopEndpoint`) when the VPN data plane is active.
+1. **Lifecycle Control**: Starting and stopping the engine (`StartEngine` / `StopEngine`) and VPN data plane (`StartVpnWinDivert` / `StopVpn`) using WinDivert packet capture.
+2. **Channel Management**: Registering (`AddEndpoint`) and removing (`RemoveEndpoint`) VPN session endpoints as soon as `StartEngine()` is running, persisting across `StartVpnWinDivert()` / `StopVpn()` cycles, and starting/stopping channels (`StartEndpoint` / `StopEndpoint`) when the VPN data plane is active.
 3. **Application Routing Policies**: Dynamically applying path-based and process-based redirection/bypass rules to the Windows Policy Engine.
 
 ---
@@ -29,7 +29,6 @@ public:
 
   static auto GetVersion() -> std::string;
   virtual auto StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code = 0;
-  virtual auto StartVpn(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryption_key) -> std::error_code = 0;
   virtual auto StopEngine() -> std::error_code = 0;
   virtual auto StopVpn() -> std::error_code = 0;
 
@@ -38,8 +37,10 @@ public:
   virtual void StartEndpoint(VpnEndpoint endpoint) = 0;
   virtual void StopEndpoint(VpnEndpoint endpoint) = 0;
   virtual auto GetTrafficStats(VpnEndpoint endpoint) -> std::optional<VpnTrafficStats> = 0;
-  virtual auto StartDnsForwarder(const DnsForwarderConfiguration& config, DnsForwarderCallbacks& callbacks) -> std::error_code = 0;
-  virtual auto StopDnsForwarder() -> std::error_code = 0;
+
+  // PlatformInterfaceWin32
+  virtual auto StartVpnWinDivert(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryptionKey,
+                                 const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks) -> std::error_code = 0;
   virtual auto GetDnsForwarderConfiguration() -> DnsForwarderConfiguration = 0;
 
   // Policy Interface

@@ -95,8 +95,6 @@ public:
   auto StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code override;
   auto StopEngine() -> std::error_code override;
 
-  auto StartVpn(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryption_key)
-      -> std::error_code override;
   auto StopVpn() -> std::error_code override;
 
   auto AddEndpoint(const PskType& psk, const std::string& address) -> VpnEndpoint override;
@@ -105,11 +103,6 @@ public:
   void StartEndpoint(VpnEndpoint endpoint) override;
   void StopEndpoint(VpnEndpoint endpoint) override;
   auto GetTrafficStats(VpnEndpoint endpoint) -> std::optional<VpnTrafficStats> override;
-
-  auto StartDnsForwarder(const DnsForwarderConfiguration& config, DnsForwarderCallbacks& callbacks)
-      -> std::error_code override;
-  auto StopDnsForwarder() -> std::error_code override;
-  auto GetDnsForwarderConfiguration() -> DnsForwarderConfiguration override;
 
   void SetLogLevel(LogLevel level) override;
 
@@ -223,11 +216,6 @@ auto PlatformImpl::StopEngine() -> std::error_code {
     co_return;
   });
   return future.get();
-}
-
-auto PlatformImpl::StartVpn(std::span<IpAddress> /*addresses*/, int32_t /*mtu*/, std::span<uint8_t> /*encryption_key*/)
-    -> std::error_code {
-  return std::make_error_code(std::errc::not_supported);
 }
 
 auto PlatformImpl::StartVpnWithFd(int tunFd, int32_t /*mtu*/, std::span<uint8_t> encryptionKey) -> std::error_code {
@@ -349,15 +337,6 @@ auto PlatformImpl::GetTrafficStats(VpnEndpoint endpoint) -> std::optional<VpnTra
   });
   return future.get();
 }
-
-auto PlatformImpl::StartDnsForwarder(const DnsForwarderConfiguration& /*config*/, DnsForwarderCallbacks& /*callbacks*/)
-    -> std::error_code {
-  return std::make_error_code(std::errc::not_supported);
-}
-
-auto PlatformImpl::StopDnsForwarder() -> std::error_code { return std::make_error_code(std::errc::not_supported); }
-
-auto PlatformImpl::GetDnsForwarderConfiguration() -> DnsForwarderConfiguration { return {}; }
 
 void PlatformImpl::SetLogLevel(LogLevel level) {
   std::promise<void> promise;

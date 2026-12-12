@@ -4,7 +4,9 @@
 #include <expected>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -102,6 +104,11 @@ public:
   auto operator=(const PlatformInterfaceWin32&) -> PlatformInterfaceWin32& = delete;
   PlatformInterfaceWin32(PlatformInterfaceWin32&&) = delete;
   auto operator=(PlatformInterfaceWin32&&) -> PlatformInterfaceWin32& = delete;
+
+  virtual auto StartVpnWinDivert(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryptionKey,
+                                 const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks)
+      -> std::error_code = 0;
+  virtual auto GetDnsForwarderConfiguration() -> DnsForwarderConfiguration = 0;
 
   // Policy Interface
   virtual void ClearPathRegistry() = 0;

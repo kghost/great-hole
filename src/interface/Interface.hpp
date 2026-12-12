@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <system_error>
 
@@ -50,8 +49,6 @@ public:
   virtual auto StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code = 0;
   virtual auto StopEngine() -> std::error_code = 0;
 
-  virtual auto StartVpn(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryption_key)
-      -> std::error_code = 0;
   virtual auto StopVpn() -> std::error_code = 0;
 
   static constexpr size_t kPskSize = 16;
@@ -63,11 +60,6 @@ public:
   virtual void StopEndpoint(VpnEndpoint endpoint) = 0;
 
   virtual auto GetTrafficStats(VpnEndpoint endpoint) -> std::optional<VpnTrafficStats> = 0;
-
-  virtual auto StartDnsForwarder(const DnsForwarderConfiguration& config, DnsForwarderCallbacks& callbacks)
-      -> std::error_code = 0;
-  virtual auto StopDnsForwarder() -> std::error_code = 0;
-  virtual auto GetDnsForwarderConfiguration() -> DnsForwarderConfiguration = 0;
 
   // Logging Interface
   virtual void SetLogLevel(LogLevel level) = 0;

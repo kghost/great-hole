@@ -46,8 +46,6 @@ public:
   auto operator=(PlatformImpl&&) -> PlatformImpl& = delete;
 
   auto StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code override;
-  auto StartVpn(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryption_key)
-      -> std::error_code override;
   auto StopEngine() -> std::error_code override;
   auto StopVpn() -> std::error_code override;
 
@@ -58,9 +56,10 @@ public:
   void StopEndpoint(VpnEndpoint endpoint) override;
   auto GetTrafficStats(VpnEndpoint endpoint) -> std::optional<VpnTrafficStats> override;
 
-  auto StartDnsForwarder(const DnsForwarderConfiguration& config, DnsForwarderCallbacks& callbacks)
+  // PlatformInterfaceWin32
+  auto StartVpnWinDivert(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryptionKey,
+                         const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks)
       -> std::error_code override;
-  auto StopDnsForwarder() -> std::error_code override;
   auto GetDnsForwarderConfiguration() -> DnsForwarderConfiguration override;
 
   // Policy Interface
@@ -288,8 +287,8 @@ auto PlatformImpl::StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code
       promise.set_value(err);
       co_return;
     }
-    auto routingMode = std::make_unique<gh::RoutingModeWinDivert>(
-        context.PolicyEngine->GetPolicySelector(), context.VpnSplitRule, *context.InterfaceMonitor);
+    auto routingMode = std::make_unique<gh::RoutingModeWinDivert>(context.PolicyEngine->GetPolicySelector(),
+                                                                  context.VpnSplitRule, *context.InterfaceMonitor);
     context.RoutingMode = *routingMode;
     context.Client = std::make_unique<gh::VpnClient>(_IoContext.get_executor(), callbacks, std::move(routingMode),
                                                      context.VpnSplitRule);
@@ -310,26 +309,52 @@ auto PlatformImpl::StopEngine() -> std::error_code {
   return future.get();
 }
 
-auto PlatformImpl::StartVpn(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryption_key)
+auto PlatformImpl::StartVpnWinDivert(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryptionKey,
+                                     const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks)
     -> std::error_code {
   std::promise<ErrorCode> promise;
   auto future = promise.get_future();
-  std::vector<char> key(encryption_key.begin(), encryption_key.end());
-  _TaskQueue.Push(
-      [&promise, key = std::move(key), addresses, mtu](auto& context) mutable -> Omni::Fiber::Coroutine<void> {
-        context.RoutingMode->get().Configure(addresses, mtu);
-        TryBindDnsCacheProcessPolicy(context);
-        auto err = co_await context.Client->Start(std::move(key));
-        if (err) {
-          promise.set_value(err);
-          co_return;
-        }
-        if (context.DnsForwarder) {
-          TryFlushWindowsDnsCache();
-        }
-        promise.set_value(ErrorCode{});
-        co_return;
-      });
+  std::vector<char> key(encryptionKey.begin(), encryptionKey.end());
+  _TaskQueue.Push([this, &promise, key = std::move(key), addresses, mtu, dnsConfig,
+                   &dnsCallbacks](auto& context) mutable -> Omni::Fiber::Coroutine<void> {
+    if (context.DnsForwarder) {
+      promise.set_value(std::make_error_code(std::errc::already_connected));
+      co_return;
+    }
+    auto resolvedConfig = dnsConfig;
+    if (resolvedConfig.Listeners.empty()) {
+      resolvedConfig.Listeners.emplace_back(DnsEndpointListenerConfiguration{});
+    } else if (resolvedConfig.Listeners.size() == 1 &&
+               std::holds_alternative<DnsEndpointListenerConfiguration>(resolvedConfig.Listeners.front())) {
+      // Preserve single DnsEndpointListenerConfiguration tag.
+    } else {
+      promise.set_value(std::make_error_code(std::errc::invalid_argument));
+      co_return;
+    }
+    context.DnsForwarder =
+        std::make_shared<gh::dns::DnsForwarder>(_IoContext.get_executor(), std::move(resolvedConfig), dnsCallbacks,
+                                                context.VpnSplitRule, context.DnsCacheSplitRule);
+    auto errDns = co_await context.DnsForwarder->Start();
+    if (errDns) {
+      context.DnsForwarder.reset();
+      promise.set_value(errDns);
+      co_return;
+    }
+
+    context.RoutingMode->get().Configure(addresses, mtu);
+    TryBindDnsCacheProcessPolicy(context);
+    auto err = co_await context.Client->Start(std::move(key));
+    if (err) {
+      co_await context.DnsForwarder->Stop();
+      context.DnsForwarder.reset();
+      TryFlushWindowsDnsCache();
+      promise.set_value(err);
+      co_return;
+    }
+    TryFlushWindowsDnsCache();
+    promise.set_value(ErrorCode{});
+    co_return;
+  });
   return future.get();
 }
 
@@ -337,15 +362,19 @@ auto PlatformImpl::StopVpn() -> std::error_code {
   std::promise<ErrorCode> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise](auto& context) -> Omni::Fiber::Coroutine<void> {
-    auto err = co_await context.Client->Stop();
-    if (err) {
-      promise.set_value(err);
-      co_return;
+    ErrorCode err;
+    if (context.Client) {
+      err = co_await context.Client->Stop();
     }
     if (context.DnsForwarder) {
+      auto errDns = co_await context.DnsForwarder->Stop();
+      context.DnsForwarder.reset();
       TryFlushWindowsDnsCache();
+      if (!err && errDns) {
+        err = errDns;
+      }
     }
-    promise.set_value(ErrorCode{});
+    promise.set_value(err);
     co_return;
   });
   return future.get();
@@ -399,62 +428,6 @@ auto PlatformImpl::GetTrafficStats(VpnEndpoint endpoint) -> std::optional<VpnTra
   auto future = promise.get_future();
   _TaskQueue.Push([&promise, endpoint](auto& context) -> Omni::Fiber::Coroutine<void> {
     promise.set_value(context.Client->GetTrafficStats(endpoint));
-    co_return;
-  });
-  return future.get();
-}
-
-auto PlatformImpl::StartDnsForwarder(const DnsForwarderConfiguration& config, DnsForwarderCallbacks& callbacks)
-    -> std::error_code {
-  std::promise<ErrorCode> promise;
-  auto future = promise.get_future();
-  _TaskQueue.Push([this, &promise, config, &callbacks](auto& context) -> Omni::Fiber::Coroutine<void> {
-    if (context.DnsForwarder) {
-      promise.set_value(std::make_error_code(std::errc::already_connected));
-      co_return;
-    }
-    auto resolvedConfig = config;
-    if (resolvedConfig.Listeners.empty()) {
-      resolvedConfig.Listeners.emplace_back(DnsEndpointListenerConfiguration{});
-    } else if (resolvedConfig.Listeners.size() == 1 &&
-               std::holds_alternative<DnsEndpointListenerConfiguration>(resolvedConfig.Listeners.front())) {
-      // Preserve single DnsEndpointListenerConfiguration tag.
-    } else {
-      promise.set_value(std::make_error_code(std::errc::invalid_argument));
-      co_return;
-    }
-    context.DnsForwarder = std::make_shared<gh::dns::DnsForwarder>(
-        _IoContext.get_executor(), std::move(resolvedConfig), callbacks, context.VpnSplitRule,
-        context.DnsCacheSplitRule);
-    auto err = co_await context.DnsForwarder->Start();
-    if (err) {
-      context.DnsForwarder.reset();
-      promise.set_value(err);
-      co_return;
-    }
-    TryFlushWindowsDnsCache();
-    promise.set_value(ErrorCode{});
-    co_return;
-  });
-  return future.get();
-}
-
-auto PlatformImpl::StopDnsForwarder() -> std::error_code {
-  std::promise<ErrorCode> promise;
-  auto future = promise.get_future();
-  _TaskQueue.Push([&promise](auto& context) -> Omni::Fiber::Coroutine<void> {
-    if (!context.DnsForwarder) {
-      promise.set_value(ErrorCode{});
-      co_return;
-    }
-    auto err = co_await context.DnsForwarder->Stop();
-    context.DnsForwarder.reset();
-    TryFlushWindowsDnsCache();
-    if (err) {
-      promise.set_value(err);
-      co_return;
-    }
-    promise.set_value(ErrorCode{});
     co_return;
   });
   return future.get();
@@ -612,12 +585,10 @@ auto PlatformImpl::GetWfpCallouts(bool includeAll) -> std::expected<std::vector<
   auto future = promise.get_future();
   _TaskQueue.Push([this, &promise, includeAll](auto& /*context*/) -> Omni::Fiber::Coroutine<void> {
     const auto mode = includeAll ? gh::WfpCalloutQueryMode::All : gh::WfpCalloutQueryMode::PotentialConflictsOnly;
-    auto result = co_await gh::RunBlocking(
-        _IoContext.get_executor(),
-        [mode]() -> auto { return gh::EnumerateWfpCallouts(mode); });
-    promise.set_value(std::move(result).transform_error([](const std::error_code& err) -> std::string {
-      return err.message();
-    }));
+    auto result = co_await gh::RunBlocking(_IoContext.get_executor(),
+                                           [mode]() -> auto { return gh::EnumerateWfpCallouts(mode); });
+    promise.set_value(
+        std::move(result).transform_error([](const std::error_code& err) -> std::string { return err.message(); }));
     co_return;
   });
   return future.get();
@@ -632,12 +603,10 @@ auto PlatformImpl::QueryService(const std::string& serviceName) -> std::expected
   std::promise<std::expected<WindowsServiceInfo, std::string>> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([this, &promise, wideName = std::move(*wideName)](auto& /*context*/) -> Omni::Fiber::Coroutine<void> {
-    auto result = co_await gh::RunBlocking(
-        _IoContext.get_executor(),
-        [wideName]() -> auto { return gh::QueryWindowsService(wideName); });
-    promise.set_value(std::move(result).transform_error([](const std::error_code& err) -> std::string {
-      return err.message();
-    }));
+    auto result = co_await gh::RunBlocking(_IoContext.get_executor(),
+                                           [wideName]() -> auto { return gh::QueryWindowsService(wideName); });
+    promise.set_value(
+        std::move(result).transform_error([](const std::error_code& err) -> std::string { return err.message(); }));
     co_return;
   });
   return future.get();
@@ -652,9 +621,8 @@ auto PlatformImpl::StopService(const std::string& serviceName) -> std::expected<
   std::promise<std::expected<void, std::string>> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([this, &promise, wideName = std::move(*wideName)](auto& /*context*/) -> Omni::Fiber::Coroutine<void> {
-    auto result = co_await gh::RunBlocking(
-        _IoContext.get_executor(),
-        [wideName]() -> auto { return gh::StopWindowsService(wideName); });
+    auto result = co_await gh::RunBlocking(_IoContext.get_executor(),
+                                           [wideName]() -> auto { return gh::StopWindowsService(wideName); });
     if (!result.has_value()) {
       promise.set_value(std::unexpected(result.error().message()));
       co_return;
@@ -709,8 +677,6 @@ void PlatformImpl::SetFlowTrackerLogLevel(LogLevel level) {
   future.get();
 }
 
-auto CreatePlatform() -> std::shared_ptr<PlatformInterface> {
-  return std::make_shared<PlatformImpl>();
-}
+auto CreatePlatform() -> std::shared_ptr<PlatformInterface> { return std::make_shared<PlatformImpl>(); }
 
 } // namespace gh::Interface

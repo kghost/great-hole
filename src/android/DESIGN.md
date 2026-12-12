@@ -13,7 +13,6 @@ This document describes the internal architecture of `src/android` (`great-hole-
    - Owns a `boost::asio::io_context`, a dedicated worker `std::thread` running `Omni::Fiber::Manager`, and an `Omni::Fiber::ExternalQueue<BridgeTask>`.
    - Marshals synchronous `PlatformInterface` / `PlatformInterfaceAndroid` calls onto the fiber event loop using `std::promise`/`std::future`.
    - Adapts `VpnPolicyResolverCallback` (`ConnectionTracker::ConnectionKey`) to `gh::Interface::FlowPolicyResolver::ResolveFlow(...)` via `PolicyResolverAdapter`, and constructs `gh::VpnClient` with a `gh::RoutingModeAndroid` (`RoutingModeAndroid.hpp/.cpp`, inheriting `RoutingModeTun` and managing Android's `tunFd` lifecycle for `Start` and `MigrateTun`).
-   - Stubs `StartVpn(addresses, ...)` and DNS forwarder methods (`StartDnsForwarder`, `StopDnsForwarder`, `GetDnsForwarderConfiguration`) with `std::errc::not_supported` / empty config, as Android uses `StartVpnWithFd` and `MigrateTun`.
 
 2. **`androidhole_dataplane` (`JniTunnelDataPlaneNative.cpp`)**:
    - Depends only on `great-hole-interface` (via `great-hole-android`), `Boost::log` (for `AndroidLogBackend` routing logs to `__android_log_write`), `c-ares` (`ares_library_init_jvm` / `ares_library_init_android`), and JNI.
