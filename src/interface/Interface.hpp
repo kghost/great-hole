@@ -47,7 +47,7 @@ public:
 
   GREAT_HOLE_INTERFACE_API static auto GetVersion() -> std::string;
 
-  virtual auto StartEngine() -> std::error_code = 0;
+  virtual auto StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code = 0;
   virtual auto StopEngine() -> std::error_code = 0;
 
   virtual auto StartVpn(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryption_key)
@@ -73,6 +73,6 @@ public:
   virtual void SetLogLevel(LogLevel level) = 0;
 };
 
-GREAT_HOLE_INTERFACE_API auto CreatePlatform(DataPlaneCallbacks& callbacks) -> std::shared_ptr<PlatformInterface>;
+GREAT_HOLE_INTERFACE_API auto CreatePlatform() -> std::shared_ptr<PlatformInterface>;
 
 } // namespace gh::Interface

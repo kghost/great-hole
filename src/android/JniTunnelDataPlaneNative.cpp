@@ -108,9 +108,9 @@ JniSession::JniSession(JNIEnv* env, jobject callbacks, jobject connectivityManag
     BOOST_LOG_TRIVIAL(warning) << "ares_library_init_android failed: " << res;
   }
 
-  _Platform = Interface::CreatePlatform(*this);
+  _Platform = Interface::CreatePlatform();
   _Platform->SetFlowPolicyResolver(*this);
-  if (auto err = _Platform->StartEngine()) {
+  if (auto err = _Platform->StartEngine(*this)) {
     BOOST_LOG_TRIVIAL(error) << "Failed to start PlatformInterface engine: " << err.message();
   }
 }

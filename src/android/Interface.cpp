@@ -84,7 +84,7 @@ private:
 
 class PlatformImpl : public PlatformInterface {
 public:
-  explicit PlatformImpl(DataPlaneCallbacks& callbacks);
+  explicit PlatformImpl();
   ~PlatformImpl() override;
 
   PlatformImpl(const PlatformImpl&) = delete;
@@ -92,7 +92,7 @@ public:
   PlatformImpl(PlatformImpl&&) = delete;
   auto operator=(PlatformImpl&&) -> PlatformImpl& = delete;
 
-  auto StartEngine() -> std::error_code override;
+  auto StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code override;
   auto StopEngine() -> std::error_code override;
 
   auto StartVpn(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryption_key)
@@ -134,16 +134,12 @@ private:
 
   using BridgeTask = std::function<Omni::Fiber::Coroutine<void>(PlatformContext&)>;
 
-  DataPlaneCallbacks& _Callbacks;
   boost::asio::io_context _IoContext;
   std::thread _AsioThread;
   Omni::Fiber::ExternalQueue<BridgeTask> _TaskQueue;
 };
 
-PlatformImpl::PlatformImpl(DataPlaneCallbacks& callbacks)
-    : _Callbacks(callbacks), _TaskQueue(_IoContext.get_executor()) {
-  StartThread();
-}
+PlatformImpl::PlatformImpl() : _TaskQueue(_IoContext.get_executor()) { StartThread(); }
 
 PlatformImpl::~PlatformImpl() { JoinThread(); }
 
@@ -202,15 +198,15 @@ void PlatformImpl::JoinThread() {
   _AsioThread.join();
 }
 
-auto PlatformImpl::StartEngine() -> std::error_code {
+auto PlatformImpl::StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code {
   std::promise<ErrorCode> promise;
   auto future = promise.get_future();
-  _TaskQueue.Push([this, &promise](auto& context) -> Omni::Fiber::Coroutine<void> {
+  _TaskQueue.Push([this, &promise, &callbacks](auto& context) -> Omni::Fiber::Coroutine<void> {
     assert(!context.Client);
     auto routingMode =
         std::make_unique<gh::RoutingModeAndroid>(context.PolicyResolver, std::weak_ptr<gh::VpnSplitRule>{});
     context.RoutingMode = *routingMode;
-    context.Client = std::make_unique<gh::VpnClient>(_IoContext.get_executor(), _Callbacks, std::move(routingMode),
+    context.Client = std::make_unique<gh::VpnClient>(_IoContext.get_executor(), callbacks, std::move(routingMode),
                                                      std::weak_ptr<gh::VpnSplitRule>{});
     promise.set_value(ErrorCode{});
     co_return;
@@ -385,8 +381,8 @@ void PlatformImpl::SetFlowPolicyResolver(FlowPolicyResolver& resolver) {
   future.get();
 }
 
-auto CreatePlatform(DataPlaneCallbacks& callbacks) -> std::shared_ptr<PlatformInterface> {
-  return std::make_shared<PlatformImpl>(callbacks);
+auto CreatePlatform() -> std::shared_ptr<PlatformInterface> {
+  return std::make_shared<PlatformImpl>();
 }
 
 } // namespace gh::Interface

@@ -40,16 +40,16 @@ On Windows (`_WIN32`), `Interface.hpp` controls symbol visibility for `CreatePla
 
 ```cpp
 namespace gh::Interface {
-  auto CreatePlatform(DataPlaneCallbacks& callbacks) -> std::shared_ptr<PlatformInterface>;
+  auto CreatePlatform() -> std::shared_ptr<PlatformInterface>;
 }
 ```
 
-- **`CreatePlatform(callbacks)`**: Instantiates the platform-specific implementation. The caller must ensure `callbacks` outlives the returned `PlatformInterface` (or until `StopEngine()` completes).
+- **`CreatePlatform()`**: Instantiates the platform-specific implementation.
 - **`static GetVersion() -> std::string`**: Returns the build-time version string captured from `git describe --tags` (or `"unknown"` if Git metadata was unavailable at configure time). Can be called without instantiating `PlatformInterface`.
 
 ### Engine & VPN Lifecycle
 
-- **`StartEngine() -> std::error_code`**: Initializes core backend services (event loop, policy engine, interface monitor, and data plane context).
+- **`StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code`**: Initializes core backend services (event loop, policy engine, interface monitor, and data plane context). The caller must ensure `callbacks` remains valid until `StopEngine()` completes (or the `PlatformInterface` is destroyed).
 - **`StopEngine() -> std::error_code`**: Tears down all backend services and releases engine-lifetime resources.
 - **`StartVpn(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryption_key) -> std::error_code`**: Starts the VPN tunnel data plane with the assigned local IP addresses, MTU, and symmetric encryption key.
 - **`StopVpn() -> std::error_code`**: Stops the active VPN data plane while preserving registered endpoints for subsequent `StartVpn()` calls.
@@ -167,10 +167,10 @@ public:
 
 void RunExample() {
   MyCallbacks callbacks;
-  auto platform = gh::Interface::CreatePlatform(callbacks);
+  auto platform = gh::Interface::CreatePlatform();
 
   platform->SetLogLevel(gh::Interface::LogLevel::Info);
-  if (auto ec = platform->StartEngine(); ec) {
+  if (auto ec = platform->StartEngine(callbacks); ec) {
     return;
   }
 

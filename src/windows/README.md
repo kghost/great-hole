@@ -1,6 +1,6 @@
 # GreatHole Windows Platform Interface
 
-This directory houses the C++ implementation of the GreatHole Platform Interface (`gh::Interface::PlatformInterface`) for Windows. 
+This directory houses the C++ implementation of the GreatHole Platform Interface (`gh::Interface::PlatformInterface`) for Windows.
 
 The implementation manages the lifecycle of the packet-redirection backend, the multi-channel VPN client, and the Windows Routing Policy Engine using a thread-safe asynchronous architecture.
 
@@ -11,6 +11,7 @@ The implementation manages the lifecycle of the packet-redirection backend, the 
 The platform interface exposes a synchronous interface to consumers while running the core network components asynchronously inside a Boost.Asio event loop (integrated with Omni fibers).
 
 On Windows, the platform module enables:
+
 1. **Lifecycle Control**: Starting and stopping the engine (`StartEngine` / `StopEngine`) and VPN data plane (`StartVpn` / `StopVpn`) using WinDivert packet capture.
 2. **Channel Management**: Registering (`AddEndpoint`) and removing (`RemoveEndpoint`) VPN session endpoints as soon as `StartEngine()` is running, persisting across `StartVpn()` / `StopVpn()` cycles, and starting/stopping channels (`StartEndpoint` / `StopEndpoint`) when the VPN data plane is active.
 3. **Application Routing Policies**: Dynamically applying path-based and process-based redirection/bypass rules to the Windows Policy Engine.
@@ -27,7 +28,7 @@ public:
   virtual ~PlatformInterface() = default;
 
   static auto GetVersion() -> std::string;
-  virtual auto StartEngine() -> std::error_code = 0;
+  virtual auto StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code = 0;
   virtual auto StartVpn(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryption_key) -> std::error_code = 0;
   virtual auto StopEngine() -> std::error_code = 0;
   virtual auto StopVpn() -> std::error_code = 0;
@@ -80,7 +81,7 @@ struct FlowInfo {
 
 
 // Factory function to create the platform-specific implementation
-auto CreatePlatform(DataPlaneCallbacks& callbacks) -> std::shared_ptr<PlatformInterface>;
+auto CreatePlatform() -> std::shared_ptr<PlatformInterface>;
 ```
 
 ---
@@ -88,6 +89,7 @@ auto CreatePlatform(DataPlaneCallbacks& callbacks) -> std::shared_ptr<PlatformIn
 ## 3. Implementation Details (`PlatformImpl`)
 
 The Windows-specific implementation (`PlatformImpl` in `Interface.cpp`):
+
 - Inherits from `gh::Interface::PlatformInterface`.
 - Spawns a dedicated worker thread (`_AsioThread`) running a `boost::asio::io_context` and `Omni::Fiber::Manager` to execute async operations.
 - Uses `Omni::Fiber::EventQueue` to safely marshal calls from the caller's thread onto the internal Boost.Asio thread and block appropriately using `std::promise` and `std::future`.

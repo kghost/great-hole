@@ -25,6 +25,6 @@ This document describes the internal architecture of `src/android` (`great-hole-
 
 - `JNI_OnLoad` caches `JavaVM*`, initializes `AndroidLogBackend`, calls `ares_library_init_jvm(jvm)`, and resolves `TunnelDataPlaneCallbacks` method IDs.
 - `GetVersion` is a stateless JNI entry point that returns `gh::Interface::PlatformInterface::GetVersion()` as a `jstring` without requiring a `JniSession`.
-- `nativeCreate` constructs `JniSession`, which calls `ares_library_init_android(connectivityManager)`, creates `_Platform = Interface::CreatePlatform(*this)`, registers `*this` as the `FlowPolicyResolver`, and calls `_Platform->StartEngine()`.
+- `nativeCreate` constructs `JniSession`, which calls `ares_library_init_android(connectivityManager)`, creates `_Platform = Interface::CreatePlatform()`, registers `*this` as the `FlowPolicyResolver`, and calls `_Platform->StartEngine(*this)`.
 - `nativeAddEndpoint` calls `AddEndpoint` followed immediately by `StartEndpoint` to preserve the existing JNI contract where `nativeStartEndpoint` and `nativeStopEndpoint` are no-ops.
 - `nativeStop` / `nativeDestroy` idempotently call `StopVpn()` and `StopEngine()`, then release `_Platform` and JNI global references.
