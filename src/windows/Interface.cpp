@@ -7,6 +7,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <boost/asio.hpp>
@@ -416,11 +417,19 @@ auto PlatformImpl::StartDnsForwarder(const DnsForwarderConfiguration& config, Dn
       promise.set_value(std::make_error_code(std::errc::already_connected));
       co_return;
     }
-    assert(config.Listeners.empty());
     auto resolvedConfig = config;
-    resolvedConfig.Listeners.emplace_back(DnsEndpointListenerConfiguration{
-        .DnsCacheSplitRule = context.DnsCacheSplitRule,
-    });
+    if (resolvedConfig.Listeners.empty()) {
+      resolvedConfig.Listeners.emplace_back(DnsEndpointListenerConfiguration{
+          .DnsCacheSplitRule = context.DnsCacheSplitRule,
+      });
+    } else if (resolvedConfig.Listeners.size() == 1 &&
+               std::holds_alternative<DnsEndpointListenerConfiguration>(resolvedConfig.Listeners.front())) {
+      std::get<DnsEndpointListenerConfiguration>(resolvedConfig.Listeners.front()).DnsCacheSplitRule =
+          context.DnsCacheSplitRule;
+    } else {
+      promise.set_value(std::make_error_code(std::errc::invalid_argument));
+      co_return;
+    }
     context.DnsForwarder = std::make_shared<gh::dns::DnsForwarder>(_IoContext.get_executor(), std::move(resolvedConfig),
                                                                    callbacks, context.VpnSplitRule);
     auto err = co_await context.DnsForwarder->Start();
