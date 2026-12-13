@@ -111,13 +111,12 @@ auto InterfaceMonitor::DoWork() -> Omni::Fiber::Coroutine<void> {
 
     if (hasTask) {
       while (!_TaskQueue.IsEmpty()) {
-        auto task = _TaskQueue.PopFront();
+        auto event = _TaskQueue.PopFront();
         std::visit(Overload{
-                       [this](AddressChangeEvent& event) -> void { HandleAddressChangeEvent(event); },
-                       [this](InterfaceChangeEvent& event) -> void { HandleInterfaceChangeEvent(event); },
+                       [this](AddressChangeEvent& ev) -> void { HandleAddressChangeEvent(ev); },
+                       [this](InterfaceChangeEvent& ev) -> void { HandleInterfaceChangeEvent(ev); },
                    },
-                   task.Event);
-        task.CompletionPromise.set_value();
+                   event);
       }
     }
 
@@ -135,8 +134,7 @@ auto InterfaceMonitor::DoWork() -> Omni::Fiber::Coroutine<void> {
     addressNotifyHandle = nullptr;
   }
   while (!_TaskQueue.IsEmpty()) {
-    auto task = _TaskQueue.PopFront();
-    task.CompletionPromise.set_value();
+    (void)_TaskQueue.PopFront();
   }
 }
 
@@ -658,13 +656,7 @@ void WINAPI InterfaceMonitor::OnUnicastIpAddressChangedCallback(PVOID context, P
   if (self == nullptr || row == nullptr) {
     return;
   }
-  std::promise<void> promise;
-  auto future = promise.get_future();
-  self->_TaskQueue.Push(Task{
-      .Event = AddressChangeEvent{.NotificationType = notificationType, .Row = *row},
-      .CompletionPromise = std::move(promise),
-  });
-  future.wait();
+  self->_TaskQueue.Push(AddressChangeEvent{.NotificationType = notificationType, .Row = *row});
 }
 
 void WINAPI InterfaceMonitor::OnIpInterfaceChangedCallback(PVOID context, PMIB_IPINTERFACE_ROW row,
@@ -673,13 +665,7 @@ void WINAPI InterfaceMonitor::OnIpInterfaceChangedCallback(PVOID context, PMIB_I
   if (self == nullptr || row == nullptr) {
     return;
   }
-  std::promise<void> promise;
-  auto future = promise.get_future();
-  self->_TaskQueue.Push(Task{
-      .Event = InterfaceChangeEvent{.NotificationType = notificationType, .Row = *row},
-      .CompletionPromise = std::move(promise),
-  });
-  future.wait();
+  self->_TaskQueue.Push(InterfaceChangeEvent{.NotificationType = notificationType, .Row = *row});
 }
 
 auto InterfaceMonitor::OverrideDnsServers(Interface::InterfaceLuid interfaceLuid,

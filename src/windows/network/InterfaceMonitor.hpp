@@ -1,7 +1,6 @@
 #pragma once
 
 #include <expected>
-#include <future>
 #include <map>
 #include <optional>
 #include <string>
@@ -71,11 +70,6 @@ private:
 
   using MonitorEvent = std::variant<AddressChangeEvent, InterfaceChangeEvent>;
 
-  struct Task {
-    MonitorEvent Event;
-    std::promise<void> CompletionPromise;
-  };
-
   auto QueryAddresses() -> std::map<Address, IpAddressInfo>;
   auto QueryIpInterfaces() -> std::map<Interface::InterfaceLuid, Interface::InterfaceInfo>;
   static auto ConvertSockaddrInet(const SOCKADDR_INET& addr) -> std::optional<Address>;
@@ -88,7 +82,7 @@ private:
 
   std::map<Address, IpAddressInfo> _Addresses;
   std::map<Interface::InterfaceLuid, Interface::InterfaceInfo> _Interfaces;
-  Omni::Fiber::ExternalQueue<Task> _TaskQueue;
+  Omni::Fiber::ExternalQueue<MonitorEvent> _TaskQueue;
   mutable base::ComponentLogger _Logger{boost::log::keywords::channel = "InterfaceMonitor"};
 };
 
