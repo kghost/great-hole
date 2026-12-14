@@ -9,8 +9,10 @@
 #include <boost/asio/any_io_executor.hpp>
 
 #include "ConnectionTracker.hpp"
+#include "Coroutine.hpp"
 #include "Endpoint.hpp"
 #include "EndpointUdpDynMux.hpp"
+#include "ErrorCode.hpp"
 #include "Filter.hpp"
 #include "FilterXor.hpp"
 #include "InterfaceCommonTypes.hpp"
@@ -45,6 +47,9 @@ public:
   auto operator=(RoutingMode&&) -> RoutingMode& = delete;
 
   virtual void AttachConnectionTracker(ConnectionTracker& /*tracker*/) {}
+
+  virtual auto Start() -> Omni::Fiber::Coroutine<ErrorCode> { co_return ErrorCode{}; }
+  virtual auto Stop() -> Omni::Fiber::Coroutine<ErrorCode> { co_return ErrorCode{}; }
 
   virtual auto CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint> = 0;
 

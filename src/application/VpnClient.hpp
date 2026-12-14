@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -73,7 +74,7 @@ public:
   };
 
   VpnClient(boost::asio::any_io_executor executor, Interface::DataPlaneCallbacks& callbacks,
-            std::unique_ptr<RoutingMode> routingMode, std::weak_ptr<VpnSplitRule> vpnSplitRule = {});
+            std::weak_ptr<VpnSplitRule> vpnSplitRule = {});
   ~VpnClient() override;
 
   VpnClient(const VpnClient&) = delete;
@@ -89,8 +90,16 @@ public:
     return std::nullopt;
   }
 
+  [[nodiscard]] auto GetRoutingMode() -> std::optional<std::reference_wrapper<RoutingMode>> {
+    if (_RunningContext.has_value() && _RunningContext->Mode) {
+      return *_RunningContext->Mode;
+    }
+    return std::nullopt;
+  }
+
   auto Start() -> Omni::Fiber::Coroutine<ErrorCode> override;
-  auto Start(std::vector<char> encryptionKey) -> Omni::Fiber::Coroutine<ErrorCode>;
+  auto Start(std::unique_ptr<RoutingMode> routingMode, std::vector<char> encryptionKey = {})
+      -> Omni::Fiber::Coroutine<ErrorCode>;
   auto Stop() -> Omni::Fiber::Coroutine<ErrorCode> override;
   auto MigrateTun() -> Omni::Fiber::Coroutine<ErrorCode>;
 
@@ -122,9 +131,10 @@ private:
       std::shared_ptr<Pipeline> DnsPipeline;
     };
 
-    RunningContext(VpnClient& parent, std::shared_ptr<Endpoint> tun, std::shared_ptr<gh::UdpDynMux> udpDynMux,
-                   std::vector<std::shared_ptr<Filter>> filters);
+    RunningContext(VpnClient& parent, std::unique_ptr<RoutingMode> mode, std::shared_ptr<Endpoint> tun,
+                   std::shared_ptr<gh::UdpDynMux> udpDynMux, std::vector<std::shared_ptr<Filter>> filters);
 
+    std::unique_ptr<RoutingMode> Mode;
     std::shared_ptr<Endpoint> Tun;
     std::shared_ptr<gh::UdpDynMux> UdpDynMux;
     std::vector<std::shared_ptr<Filter>> Filters;
@@ -141,7 +151,6 @@ private:
   boost::asio::any_io_executor _Executor;
   Interface::DataPlaneCallbacks& _Callbacks;
   std::shared_ptr<ConnectionTracker> _ConnectionTracker;
-  std::unique_ptr<RoutingMode> _RoutingMode;
   std::weak_ptr<VpnSplitRule> _VpnSplitRule;
 
   std::set<std::shared_ptr<VpnClientSession>, std::owner_less<>> _Sessions;

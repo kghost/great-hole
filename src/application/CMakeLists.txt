@@ -17,12 +17,6 @@ foreach(suffix "" "-asan")
     VpnClient.cpp
   )
 
-  if(WIN32)
-    list(APPEND app_sources
-      RoutingModeWinDivert.cpp
-    )
-  endif()
-
   if(NOT WIN32)
     list(APPEND app_sources
       VpnServer.cpp

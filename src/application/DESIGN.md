@@ -103,14 +103,15 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
 
 ## VpnClient & RoutingMode Architecture
 
-`VpnClient` (`VpnClient.hpp/.cpp`) is a single platform-agnostic data-plane engine inheriting from `ServiceBase`, `UdpDynMux::ChannelNotification`, and `VpnSplitRule::Callback`. It owns a `ConnectionTracker` (`_ConnectionTracker`), a polymorphic `std::unique_ptr<RoutingMode>` (`_RoutingMode`), and a persistent set of `VpnClientSession` instances (`_Sessions`).
+`VpnClient` (`VpnClient.hpp/.cpp`) is a single platform-agnostic data-plane engine inheriting from `ServiceBase`, `UdpDynMux::ChannelNotification`, and `VpnSplitRule::Callback`. It owns a `ConnectionTracker` (`_ConnectionTracker`) and a persistent set of `VpnClientSession` instances (`_Sessions`), while taking ownership of a polymorphic `std::unique_ptr<RoutingMode>` per active run inside `_RunningContext`.
 
-### `RoutingMode` Architecture (`RoutingMode.hpp`, `RoutingModeTun.hpp/.cpp`, `RoutingModeWinDivert.hpp/.cpp`, `tests/RoutingModeForTests.hpp`)
+### `RoutingMode` Architecture (`RoutingMode.hpp`, `RoutingModeTun.hpp/.cpp`, `tests/RoutingModeForTests.hpp`)
 
-`RoutingMode` encapsulates all platform-specific endpoint creation, NAT configuration, and direction-aware packet selection:
+`RoutingMode` encapsulates all platform-specific lifecycle, endpoint creation, NAT configuration, and direction-aware packet selection:
 
 - **Lifecycle & Factory Hooks**:
-  - `AttachConnectionTracker(ConnectionTracker& tracker)`: called in `VpnClient`'s constructor so modes that inspect conntrack directly (such as `RoutingModeWinDivert`) receive a reference without exposing `ConnectionTracker` to platform callers.
+  - `AttachConnectionTracker(ConnectionTracker& tracker)`: called in `VpnClient::Start(...)` so modes that inspect conntrack directly (such as `RoutingModeWinDivert`) receive a reference without exposing `ConnectionTracker` to platform callers.
+  - `Start() -> Omni::Fiber::Coroutine<ErrorCode>` and `Stop() -> Omni::Fiber::Coroutine<ErrorCode>`: optional async lifecycle hooks called at the start of `VpnClient::DoStart()` (and rolled back on startup failure) and at the end of `VpnClient::DoGracefulStop()`.
   - `CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint>`: pure virtual; creates the per-run or migrated TUN/WinDivert/mock endpoint.
   - `CreateUdpDynMux(boost::asio::any_io_executor executor) -> std::shared_ptr<UdpDynMux>`: virtual with default `std::make_shared<UdpDynMux>(executor)`.
   - `CreateFilters(std::vector<char> encryptionKey) -> std::vector<std::shared_ptr<Filter>>`: virtual with default `{std::make_shared<FilterXor>(encryptionKey)}`.
@@ -124,22 +125,17 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
   - Leaves `CreateEndpoint(executor)` pure virtual so platform subclasses (such as `RoutingModeAndroid` in `src/android/RoutingModeAndroid.hpp/.cpp`) own OS-specific TUN endpoint creation.
 - **`RoutingModeAndroid` (`src/android/RoutingModeAndroid.hpp/.cpp`)**:
   - Inherits `RoutingModeTun` and manages Android's `VpnService` TUN file descriptor via `SetTunFd(int)` / `DiscardPendingTunFd()` (closing unconsumed FDs automatically) and `CreateEndpoint(executor)` (`EndpointTun`).
-- **`RoutingModeWinDivert` (Windows WinDivert + SNAT Mode, `_WIN32`)**:
-  - Owns `_NatContext` (`Ip4Addresses`, `Ip6Addresses`), configured via `Configure(addresses)`.
-  - Receives `_ConnectionTracker` via `AttachConnectionTracker(ConnectionTracker&)`.
-  - Implements `WinDivertRouteCallback` (`WinDivertRouteOutbound` for non-host/loopback/multicast bypass + conntrack output lookup, and `WinDivertRouteInbound` for destination `InterfaceIndex` resolution via `WindowsLocalAddressMonitor`) and `CreateEndpoint(executor)` (`EndpointWinDivert`).
-  - `SelectOutput`: Resolves policy into `Bypass`, `Discard`, `DnsForward{listener}` (no NAT), or `EndpointRoute` with `Snat4`/`Snat6` using `_NatContext.Ip4Addresses[0]` / `Ip6Addresses[0]` (or `Discard` if the session is expired or the address family has no tunnel IP).
-  - `WinDivertRouteOutbound` returns `Result::Normal` with `packet.SetMark(mark)` for both `Mark::RouteVia` and `Mark::DnsForward`, `Result::Discard` for `kPacketDropped`, and `Result::Bypass` for untracked/unsupported packets (`kUnsupportedPacket`, such as unicast ICMPv6 Neighbor Discovery, IGMP, or IP fragments).
-  - `SelectInput`: Returns `std::nullopt` on `_InputTable` misses so unsolicited inbound packets targeting the virtual tunnel IP are dropped without polluting conntrack.
+- **`RoutingModeWinDivert` (`src/windows/RoutingModeWinDivert.hpp/.cpp`)**:
+  - Lives in `src/windows/` alongside `PlatformImpl` (mirroring `RoutingModeAndroid` in `src/android/`) and owns the Windows WinDivert + SNAT context, `DnsCacheSplitRule`, and `DnsForwarder` lifecycle (see `src/windows/DESIGN.md`).
 - **`RoutingModeForTests` (`src/application/tests/RoutingModeForTests.hpp`)**:
   - Injects mock `Endpoint`s (`PushEndpoint`), `UdpDynMux` instances (`PushUdpDynMux`), `Filter` lists (`SetFilters`), and custom `SelectOutput`/`SelectInput` callbacks so `TestVpnClient.cpp` exercises the full `VpnClient` without OS-level TUN or WinDivert dependencies.
 
 ### Multi-Run Service Lifecycle (`Start` / `Stop`)
 
-- **Construction**: `VpnClient(executor, callbacks, routingMode, vpnSplitRule)` initializes `_ConnectionTracker`, attaches it to `_RoutingMode`, and initializes the persistent session registry (`_Sessions`).
-- **`RunningContext` (`std::optional<RunningContext> _RunningContext`)**: Groups all objects whose lifecycle is bounded by a single `Start()` / `Stop()` run (`Tun`, `UdpDynMux`, `Filters`, `TunSide`, `TunPipeline`, and `ChannelCall`).
-- **`Start(encryptionKey)`**: Emits `OnVpnStateChanged(Starting)`, creates `Tun`, `UdpDynMux`, and `Filters` via `_RoutingMode`, emplaces `_RunningContext`, runs `ServiceBase::Start()` (starting `_ConnectionTracker`, `Tun`, `UdpDynMux`, `TunSide`, and `TunPipeline`), registers itself (`VpnSplitRule::Callback`) with `_VpnSplitRule` so `Resolve(...)` maps UDP connections on `GetLocalPort()` to `PolicyRule::ByPassRoute{}`, and emits `OnVpnStateChanged(Running)` (or `Failed` on error).
-- **`Stop()` & `DoGracefulStop()`**: Emits `OnVpnStateChanged(Stopping)`, unregisters its callback from `_VpnSplitRule`, and calls `ServiceBase::Stop()`, which stops `TunPipeline`, stops `TunSide` (closing its `_Pipe` so any in-flight `PushIncoming` calls fail fast instead of deadlocking), stops all active sessions in `_Sessions` via `StopEndpoint(session)` (transitioning every session back to `State::kNone`) and tears down `DnsPipelines`, stops `UdpDynMux`, `Tun`, and `_ConnectionTracker`, closes `ChannelCall`, resets `_RunningContext`, and emits `OnVpnStateChanged(Stopped)`. Crucially, `_Sessions` is **not** cleared on `Stop()`, so registered `VpnClientSession` instances and external `std::weak_ptr<VpnClientSession>` (`VpnEndpoint`) handles remain valid across `Start()` / `Stop()` cycles.
+- **Construction**: `VpnClient(executor, callbacks, vpnSplitRule)` initializes `_ConnectionTracker` and the persistent session registry (`_Sessions`).
+- **`RunningContext` (`std::optional<RunningContext> _RunningContext`)**: Groups all objects whose lifecycle is bounded by a single `Start()` / `Stop()` run (`Mode` (`std::unique_ptr<RoutingMode>`), `Tun`, `UdpDynMux`, `Filters`, `TunSide`, `TunPipeline`, and `ChannelCall`). `GetRoutingMode()` returns `std::optional<std::reference_wrapper<RoutingMode>>` while active.
+- **`Start(routingMode, encryptionKey)`**: Emits `OnVpnStateChanged(Starting)`, attaches `_ConnectionTracker` to `routingMode`, creates `Tun`, `UdpDynMux`, and `Filters` via `routingMode`, emplaces `_RunningContext`, runs `ServiceBase::Start()` (starting `Mode`, `_ConnectionTracker`, `Tun`, `UdpDynMux`, `TunSide`, and `TunPipeline`, rolling back `Mode->Stop()` on failure), registers itself (`VpnSplitRule::Callback`) with `_VpnSplitRule` so `Resolve(...)` maps UDP connections on `GetLocalPort()` to `PolicyRule::ByPassRoute{}`, and emits `OnVpnStateChanged(Running)` (or `Failed` on error).
+- **`Stop()` & `DoGracefulStop()`**: Emits `OnVpnStateChanged(Stopping)`, unregisters its callback from `_VpnSplitRule`, and calls `ServiceBase::Stop()`, which stops `TunPipeline`, stops `TunSide` (closing its `_Pipe` so any in-flight `PushIncoming` calls fail fast instead of deadlocking), stops all active sessions in `_Sessions` via `StopEndpoint(session)` (transitioning every session back to `State::kNone`) and tears down `DnsPipelines`, stops `UdpDynMux`, `Tun`, `_ConnectionTracker`, and `Mode`, closes `ChannelCall`, resets `_RunningContext` (destroying `Mode`), and emits `OnVpnStateChanged(Stopped)`. Crucially, `_Sessions` is **not** cleared on `Stop()`, so registered `VpnClientSession` instances and external `std::weak_ptr<VpnClientSession>` (`VpnEndpoint`) handles remain valid across `Start()` / `Stop()` cycles.
 
 ### Session Lifecycle & State Machine
 

@@ -15,6 +15,7 @@ foreach(suffix "" "-asan")
 
   add_library(${target} SHARED
     Interface.cpp
+    RoutingModeWinDivert.cpp
   )
   target_compile_definitions(${target} PRIVATE GREAT_HOLE_WINDOWS_BUILD_DLL)
   target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -34,3 +35,7 @@ foreach(suffix "" "-asan")
     target_link_options(${target} PRIVATE -fsanitize=address)
   endif()
 endforeach()
+
+if(BUILD_TESTING)
+  add_subdirectory(tests)
+endif()

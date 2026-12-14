@@ -37,7 +37,7 @@ sequenceDiagram
     Asio->>Queue: co_await Task
     Queue-->>Asio: Pop Task
     Asio->>PE: Start()
-    Asio->>DP: Construct VpnClient with RoutingModeWinDivert
+    Asio->>DP: Construct VpnClient
     Asio->>Client: promise.set_value() (Unblocks)
     Client-->>Client: Returns std::error_code
 
@@ -54,7 +54,7 @@ sequenceDiagram
     
     Asio->>Queue: co_await Task
     Queue-->>Asio: Pop Task
-    Asio->>DP: Start DnsForwarder, Configure RoutingModeWinDivert & Start(key)
+    Asio->>DP: Construct RoutingModeWinDivert & Start(mode, key)
     Asio->>Client: promise.set_value() (Unblocks)
     Client-->>Client: Returns std::error_code
 ```
@@ -70,11 +70,13 @@ Located in `src/interface/Interface.hpp`, this is a pure virtual C++ interface. 
 Located in `src/windows/Interface.cpp`, this is the concrete Windows implementation. It inherits from `gh::Interface::PlatformInterface`.
 - It implements the virtual interface functions.
 - It instantiates and owns the `boost::asio::io_context` and runs the dedicated Asio runner thread.
-- `StartEngine()` creates `context.VpnSplitRule` and `context.DnsCacheSplitRule` (`std::shared_ptr<gh::VpnSplitRule>`), initializes and starts `PolicyEngine` (passing `context.VpnSplitRule` so `_CurrentProcess` is registered with `PolicyRule::VpnSplitRoute`) and `InterfaceMonitor`, and constructs `context.Client` (`gh::VpnClient` with a `gh::RoutingModeWinDivert` and `context.VpnSplitRule`) once for the engine's lifetime.
-- `StartVpnWinDivert()` validates `dnsConfig.Listeners` (allowing 0 or 1 `DnsEndpointListenerConfiguration`, inserting a default `DnsEndpointListenerConfiguration{}` when empty), constructs `context.DnsForwarder` (`gh::dns::DnsForwarder`) with `context.VpnSplitRule` and `context.DnsCacheSplitRule`, starts it, resolves the Windows `Dnscache` service PID (`QueryWindowsService(L"Dnscache")`) and `ProcessSequence` (`GetProcessSequence`), binds `PolicyRule::VpnSplitRoute{.Rules = context.DnsCacheSplitRule}` (`PolicyScope::SingleProcess`) in `PolicyEngine`, starts `context.Client` (rolling back `DnsForwarder` on failure), and calls `FlushWindowsDnsCache()`.
-- `FlushWindowsDnsCache()` is also invoked automatically on `StopVpn()`, `StartVpnWinDivert()` failure rollback, and `StopEngineContext()`.
-- `StopVpn()` stops `context.Client` without destroying it (preserving registered `VpnEndpoint` sessions across `StartVpnWinDivert()` / `StopVpn()` cycles until `StopEngine()` destroys `context.Client` and resets `context.VpnSplitRule` and `context.DnsCacheSplitRule`), then stops and resets `context.DnsForwarder` and calls `FlushWindowsDnsCache()`.
-- `StopEngine()` (and `JoinThread()` in `~PlatformImpl()` if the engine was not already stopped) stops `DnsForwarder`, `Client`, `InterfaceMonitor`, and `PolicyEngine`, resets `VpnSplitRule`, and then calls `gh::UnloadWinDivertDriver()` once all WinDivert handles (`EndpointWinDivert` and `WinDivertFlowSniffer`) are closed so `WinDivert64.sys` is unloaded from kernel memory and unlocked on disk (skipping unload if the service belongs to another binary path or if another process still has an open WinDivert handle). Partial `StartEngine()` failures after `PolicyEngine->Start()` also invoke `gh::UnloadWinDivertDriver()` during rollback.
+- `StartEngine()` creates `context.VpnSplitRule` (`std::shared_ptr<gh::VpnSplitRule>`), initializes and starts `PolicyEngine` (passing `context.VpnSplitRule` so `_CurrentProcess` is registered with `PolicyRule::VpnSplitRoute`) and `InterfaceMonitor`, and constructs `context.Client` (`gh::VpnClient` with `context.VpnSplitRule`) once for the engine's lifetime.
+- `StartVpnWinDivert()` constructs a per-run `gh::RoutingModeWinDivert` (`src/windows/RoutingModeWinDivert.hpp/.cpp`) with the tunnel IP addresses and `DnsForwarderOptions`, then hands ownership to `context.Client->Start(std::move(routingMode), std::move(key))`.
+  - Inside `RoutingModeWinDivert::Start()`, it validates `dnsConfig.Listeners` (allowing 0 or 1 `DnsEndpointListenerConfiguration`, inserting a default `DnsEndpointListenerConfiguration{}` when empty), creates `_DnsCacheSplitRule` and `_DnsForwarder` (`gh::dns::DnsForwarder`), starts `_DnsForwarder`, resolves the Windows `Dnscache` service PID (`QueryWindowsService(L"Dnscache")`) and `ProcessSequence` (`GetProcessSequence`), binds `PolicyRule::VpnSplitRoute{.Rules = _DnsCacheSplitRule}` (`PolicyScope::SingleProcess`) in `PolicyEngine`, and calls `FlushWindowsDnsCache()`.
+  - `RoutingModeWinDivert::Stop()` (invoked on `StopVpn()`, `VpnClient::DoStart()` failure rollback, and `StopEngineContext()`) stops and resets `_DnsForwarder` and `_DnsCacheSplitRule`, and calls `FlushWindowsDnsCache()`.
+  - `GetDnsForwarderConfiguration()` queries the active `RoutingModeWinDivert` via `context.Client->GetRoutingMode()`.
+- `StopVpn()` stops `context.Client` without destroying it (preserving registered `VpnEndpoint` sessions across `StartVpnWinDivert()` / `StopVpn()` cycles while stopping and destroying the active `RoutingModeWinDivert` / `DnsForwarder` / `DnsCacheSplitRule`).
+- `StopEngine()` (and `JoinThread()` in `~PlatformImpl()` if the engine was not already stopped) stops `Client` (which stops any active `RoutingModeWinDivert` / `DnsForwarder`), `InterfaceMonitor`, and `PolicyEngine`, resets `VpnSplitRule`, and then calls `gh::UnloadWinDivertDriver()` once all WinDivert handles (`EndpointWinDivert` and `WinDivertFlowSniffer`) are closed so `WinDivert64.sys` is unloaded from kernel memory and unlocked on disk (skipping unload if the service belongs to another binary path or if another process still has an open WinDivert handle). Partial `StartEngine()` failures after `PolicyEngine->Start()` also invoke `gh::UnloadWinDivertDriver()` during rollback.
 
 ### 2.3. Network Interface & DNS Server Control via LUID
 `PlatformImpl` exposes interface querying and DNS overriding (`OverrideDnsServers` / `RestoreDnsServers`) to the client thread using the persistent 64-bit `InterfaceLuid` as the interface identifier. Calls are marshaled through `Omni::Fiber::ExternalQueue` to execute inside the fiber runtime on `context.InterfaceMonitor`, preserving original adapter DNS settings and ensuring synchronization with IP Helper event loops.

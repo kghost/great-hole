@@ -324,8 +324,8 @@ TEST(VpnClientTest, PacketParsingAndCallbackInvocation) {
         io.get_executor(), boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
     selector->PushEndpoint(mockTun);
     selector->PushUdpDynMux(udpServer);
-    auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(selector));
-    EXPECT_FALSE(co_await connTrack->Start());
+    auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks);
+    EXPECT_FALSE(co_await connTrack->Start(std::move(selector)));
 
     Cancel cancelObj;
 
@@ -439,7 +439,7 @@ TEST(VpnClientTest, BidirectionalRoutingAndTimeoutPruning) {
   auto mockTun = std::make_shared<MockEndpoint>();
   selector->PushEndpoint(mockTun);
   selector->PushUdpDynMux(udpServer);
-  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(selector));
+  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks);
 
   bool testPassed = false;
 
@@ -448,7 +448,7 @@ TEST(VpnClientTest, BidirectionalRoutingAndTimeoutPruning) {
 
     // Start all services
     EXPECT_FALSE(co_await udpClient->Start());
-    EXPECT_FALSE(co_await connTrack->Start());
+    EXPECT_FALSE(co_await connTrack->Start(std::move(selector)));
 
     // Register channel on server side first so it can receive client initiates
     auto session = connTrack->AddEndpoint(psk, boost::lexical_cast<std::string>(udpClient->LocalEndpoint()));
@@ -597,7 +597,7 @@ TEST(VpnClientTest, SendPacketWithEstablishedConntrackToUnregisteredChannel) {
   auto mockTun = std::make_shared<MockEndpoint>();
   selector->PushEndpoint(mockTun);
   selector->PushUdpDynMux(udpServer);
-  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(selector));
+  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks);
 
   bool testPassed = false;
 
@@ -606,7 +606,7 @@ TEST(VpnClientTest, SendPacketWithEstablishedConntrackToUnregisteredChannel) {
 
     // Start all services
     EXPECT_FALSE(co_await udpClient->Start());
-    EXPECT_FALSE(co_await connTrack->Start());
+    EXPECT_FALSE(co_await connTrack->Start(std::move(selector)));
 
     // Register channel
     auto session = connTrack->AddEndpoint(psk, boost::lexical_cast<std::string>(udpClient->LocalEndpoint()));
@@ -701,8 +701,8 @@ TEST(VpnClientTest, MigrateTun) {
     selector->PushEndpoint(mockTun1);
     selector->PushEndpoint(mockTun2);
     selector->PushUdpDynMux(udpServer);
-    auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(selector));
-    EXPECT_FALSE(co_await connTrack->Start());
+    auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks);
+    EXPECT_FALSE(co_await connTrack->Start(std::move(selector)));
 
     // 1. Send packet on mockTun1 and verify it gets processed.
     {
@@ -782,7 +782,7 @@ TEST(VpnClientTest, TrafficStatsWithRtt) {
   auto mockTun = std::make_shared<MockEndpoint>();
   selector->PushEndpoint(mockTun);
   selector->PushUdpDynMux(udpServer);
-  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(selector));
+  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks);
 
   bool testPassed = false;
 
@@ -791,7 +791,7 @@ TEST(VpnClientTest, TrafficStatsWithRtt) {
 
     // Start all services
     EXPECT_FALSE(co_await udpClient->Start());
-    EXPECT_FALSE(co_await connTrack->Start());
+    EXPECT_FALSE(co_await connTrack->Start(std::move(selector)));
 
     // Before StartEndpoint (kNone), stats should report Stopped
     auto session = connTrack->AddEndpoint(psk, boost::lexical_cast<std::string>(udpClient->LocalEndpoint()));
@@ -888,7 +888,7 @@ TEST(VpnClientTest, SessionStateTransitions) {
   selector->PushEndpoint(mockTun);
   selector->PushUdpDynMux(udpServer);
 
-  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(selector));
+  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks);
 
   bool testPassed = false;
 
@@ -896,7 +896,7 @@ TEST(VpnClientTest, SessionStateTransitions) {
     auto& current = co_await Omni::Fiber::GetCurrentOmniFiber();
 
     EXPECT_FALSE(co_await udpClient->Start());
-    EXPECT_FALSE(co_await connTrack->Start());
+    EXPECT_FALSE(co_await connTrack->Start(std::move(selector)));
 
     // Register channel - initial state is kNone
     auto sessionWeak = connTrack->AddEndpoint(psk, boost::lexical_cast<std::string>(udpClient->LocalEndpoint()));
@@ -976,7 +976,7 @@ TEST(VpnClientTest, SessionReconnectOnUnexpectedChannelClose) {
   selector->PushEndpoint(mockTun);
   selector->PushUdpDynMux(udpServer);
 
-  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(selector));
+  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks);
 
   bool testPassed = false;
 
@@ -984,7 +984,7 @@ TEST(VpnClientTest, SessionReconnectOnUnexpectedChannelClose) {
     auto& current = co_await Omni::Fiber::GetCurrentOmniFiber();
 
     EXPECT_FALSE(co_await udpClient->Start());
-    EXPECT_FALSE(co_await connTrack->Start());
+    EXPECT_FALSE(co_await connTrack->Start(std::move(selector)));
 
     auto sessionWeak = connTrack->AddEndpoint(psk, boost::lexical_cast<std::string>(udpClient->LocalEndpoint()));
     auto session = sessionWeak.lock();
@@ -1053,11 +1053,9 @@ TEST(VpnClientTest, SessionPersistenceAcrossStartStopCycles) {
   std::shared_ptr<VpnClientSession> resolvedSession;
   int selectorCalls = 0;
 
-  auto selector = std::make_unique<RoutingSelector>(resolvedSession, selectorCalls);
-  auto& selectorRef = *selector;
   MockDataPlaneCallbacks callbacks;
 
-  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(selector));
+  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks);
 
   bool testPassed = false;
 
@@ -1081,9 +1079,10 @@ TEST(VpnClientTest, SessionPersistenceAcrossStartStopCycles) {
     auto mockTun1 = std::make_shared<MockEndpoint>();
     auto udpServer1 = std::make_shared<UdpDynMux>(
         io.get_executor(), boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
-    selectorRef.PushEndpoint(mockTun1);
-    selectorRef.PushUdpDynMux(udpServer1);
-    EXPECT_FALSE(co_await connTrack->Start());
+    auto selector1 = std::make_unique<RoutingSelector>(resolvedSession, selectorCalls);
+    selector1->PushEndpoint(mockTun1);
+    selector1->PushUdpDynMux(udpServer1);
+    EXPECT_FALSE(co_await connTrack->Start(std::move(selector1)));
 
     co_await connTrack->StartEndpoint(sessionWeak);
     EXPECT_TRUE(sessionWeak.lock()->State.template IsState<VpnClientSession::State::kStarting>());
@@ -1109,9 +1108,10 @@ TEST(VpnClientTest, SessionPersistenceAcrossStartStopCycles) {
     auto mockTun2 = std::make_shared<MockEndpoint>();
     auto udpServer2 = std::make_shared<UdpDynMux>(
         io.get_executor(), boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
-    selectorRef.PushEndpoint(mockTun2);
-    selectorRef.PushUdpDynMux(udpServer2);
-    EXPECT_FALSE(co_await connTrack->Start());
+    auto selector2 = std::make_unique<RoutingSelector>(resolvedSession, selectorCalls);
+    selector2->PushEndpoint(mockTun2);
+    selector2->PushUdpDynMux(udpServer2);
+    EXPECT_FALSE(co_await connTrack->Start(std::move(selector2)));
 
     co_await connTrack->StartEndpoint(sessionWeak);
     EXPECT_TRUE(sessionWeak.lock()->State.template IsState<VpnClientSession::State::kStarting>());
@@ -1156,10 +1156,9 @@ TEST(VpnClientTest, DropUnmatchedInputPacketDoesNotStallPipeline) {
   std::shared_ptr<VpnClientSession> resolvedSession;
   int selectorCalls = 0;
   auto selector = std::make_unique<RoutingSelector>(resolvedSession, selectorCalls, /*dropUnmatchedInput=*/true);
-  auto& selectorRef = *selector;
   auto mockTun = std::make_shared<MockEndpoint>();
   MockDataPlaneCallbacks callbacks;
-  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(selector));
+  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks);
 
   bool testPassed = false;
 
@@ -1170,9 +1169,9 @@ TEST(VpnClientTest, DropUnmatchedInputPacketDoesNotStallPipeline) {
     auto udpClient = std::make_shared<UdpDynMux>(
         io.get_executor(), boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
 
-    selectorRef.PushEndpoint(mockTun);
-    selectorRef.PushUdpDynMux(udpServer);
-    EXPECT_FALSE(co_await connTrack->Start());
+    selector->PushEndpoint(mockTun);
+    selector->PushUdpDynMux(udpServer);
+    EXPECT_FALSE(co_await connTrack->Start(std::move(selector)));
     EXPECT_FALSE(co_await udpClient->Start());
 
     UdpDynMux::PskType psk = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
@@ -1250,10 +1249,9 @@ TEST(VpnClientTest, AccumulatedStatsAcrossReconnect) {
   std::shared_ptr<VpnClientSession> resolvedSession;
   int selectorCalls = 0;
   auto selector = std::make_unique<RoutingSelector>(resolvedSession, selectorCalls);
-  auto& selectorRef = *selector;
   auto mockTun = std::make_shared<MockEndpoint>();
   MockDataPlaneCallbacks callbacks;
-  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(selector));
+  auto connTrack = std::make_shared<VpnClient>(io.get_executor(), callbacks);
 
   bool testPassed = false;
 
@@ -1264,9 +1262,9 @@ TEST(VpnClientTest, AccumulatedStatsAcrossReconnect) {
     auto udpClient = std::make_shared<UdpDynMux>(
         io.get_executor(), boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
 
-    selectorRef.PushEndpoint(mockTun);
-    selectorRef.PushUdpDynMux(udpServer);
-    EXPECT_FALSE(co_await connTrack->Start());
+    selector->PushEndpoint(mockTun);
+    selector->PushUdpDynMux(udpServer);
+    EXPECT_FALSE(co_await connTrack->Start(std::move(selector)));
     EXPECT_FALSE(co_await udpClient->Start());
 
     UdpDynMux::PskType psk = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
@@ -1394,13 +1392,12 @@ TEST(VpnClientTest, LifecycleCallbacksSplitRuleAndGetConnections) {
     auto& current = co_await Omni::Fiber::GetCurrentOmniFiber();
     auto splitRule = std::make_shared<VpnSplitRule>();
     MockDataPlaneCallbacks callbacks;
-    auto mode = std::make_unique<RoutingModeForTests>();
-    auto& modeRef = *mode;
 
-    auto client = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(mode), splitRule);
+    auto client = std::make_shared<VpnClient>(io.get_executor(), callbacks, splitRule);
 
     // 1. Start without an endpoint fails and emits Starting -> Failed
-    auto failErr = co_await client->Start();
+    auto failMode = std::make_unique<RoutingModeForTests>();
+    auto failErr = co_await client->Start(std::move(failMode));
     EXPECT_TRUE(failErr);
     EXPECT_EQ(callbacks.VpnEvents.size(), 2U);
     if (callbacks.VpnEvents.size() == 2U) {
@@ -1413,10 +1410,11 @@ TEST(VpnClientTest, LifecycleCallbacksSplitRuleAndGetConnections) {
     auto mockTun = std::make_shared<MockEndpoint>();
     auto udpServer = std::make_shared<UdpDynMux>(
         io.get_executor(), boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
-    modeRef.PushEndpoint(mockTun);
-    modeRef.PushUdpDynMux(udpServer);
+    auto mode = std::make_unique<RoutingModeForTests>();
+    mode->PushEndpoint(mockTun);
+    mode->PushUdpDynMux(udpServer);
 
-    EXPECT_FALSE(co_await client->Start());
+    EXPECT_FALSE(co_await client->Start(std::move(mode)));
     EXPECT_EQ(callbacks.VpnEvents.size(), 2U);
     if (callbacks.VpnEvents.size() == 2U) {
       EXPECT_EQ(callbacks.VpnEvents[0].State, Interface::TunnelState::Starting);
@@ -1562,8 +1560,8 @@ TEST(VpnClientTest, DnsForwardEndpointRoundTrip) {
     routingMode->PushEndpoint(mockTun);
     routingMode->PushUdpDynMux(mockMux);
 
-    auto client = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(routingMode));
-    EXPECT_FALSE(co_await client->Start());
+    auto client = std::make_shared<VpnClient>(io.get_executor(), callbacks);
+    EXPECT_FALSE(co_await client->Start(std::move(routingMode)));
 
     // Push outbound IPv4 UDP:53 query packet into MockTun
     const auto clientIp = boost::asio::ip::make_address_v4("192.168.1.50");
@@ -1687,8 +1685,8 @@ TEST(VpnClientTest, StopDoesNotDeadlockWhenDnsEndpointPushesMultipleInboundPacke
     routingMode->PushEndpoint(mockTun);
     routingMode->PushUdpDynMux(mockMux);
 
-    auto client = std::make_shared<VpnClient>(io.get_executor(), callbacks, std::move(routingMode));
-    EXPECT_FALSE(co_await client->Start());
+    auto client = std::make_shared<VpnClient>(io.get_executor(), callbacks);
+    EXPECT_FALSE(co_await client->Start(std::move(routingMode)));
 
     const auto clientIp = boost::asio::ip::make_address_v4("192.168.1.50");
     const auto dnsServerIp = boost::asio::ip::make_address_v4("192.168.1.1");

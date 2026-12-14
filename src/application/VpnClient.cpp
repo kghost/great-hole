@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -403,22 +404,18 @@ auto VpnClient::ChannelSideEndpoint::Write(Packet& packet, Cancel& cancel) -> Om
   co_return ErrorCode{};
 }
 
-VpnClient::RunningContext::RunningContext(VpnClient& parent, std::shared_ptr<Endpoint> tun,
-                                          std::shared_ptr<gh::UdpDynMux> udpDynMux,
+VpnClient::RunningContext::RunningContext(VpnClient& parent, std::unique_ptr<RoutingMode> mode,
+                                          std::shared_ptr<Endpoint> tun, std::shared_ptr<gh::UdpDynMux> udpDynMux,
                                           std::vector<std::shared_ptr<Filter>> filters)
-    : Tun(std::move(tun)), UdpDynMux(std::move(udpDynMux)), Filters(std::move(filters)),
-      TunSide(std::make_shared<TunSideEndpoint>(parent, *parent._ConnectionTracker, *parent._RoutingMode)) {
+    : Mode(std::move(mode)), Tun(std::move(tun)), UdpDynMux(std::move(udpDynMux)), Filters(std::move(filters)),
+      TunSide(std::make_shared<TunSideEndpoint>(parent, *parent._ConnectionTracker, *Mode)) {
   UdpDynMux->SetChannelNotification(parent);
 }
 
 VpnClient::VpnClient(boost::asio::any_io_executor executor, Interface::DataPlaneCallbacks& callbacks,
-                     std::unique_ptr<RoutingMode> routingMode, std::weak_ptr<VpnSplitRule> vpnSplitRule)
+                     std::weak_ptr<VpnSplitRule> vpnSplitRule)
     : _Executor(std::move(executor)), _Callbacks(callbacks),
-      _ConnectionTracker(std::make_shared<ConnectionTracker>(_Executor)), _RoutingMode(std::move(routingMode)),
-      _VpnSplitRule(std::move(vpnSplitRule)) {
-  assert(_RoutingMode);
-  _RoutingMode->AttachConnectionTracker(*_ConnectionTracker);
-}
+      _ConnectionTracker(std::make_shared<ConnectionTracker>(_Executor)), _VpnSplitRule(std::move(vpnSplitRule)) {}
 
 VpnClient::~VpnClient() {
   assert(!_RunningContext.has_value());
@@ -434,15 +431,21 @@ auto VpnClient::GetName() const -> std::string {
   return std::format("VpnClient:[{}]", _RunningContext ? _RunningContext->UdpDynMux->GetName() : "stopped");
 }
 
-auto VpnClient::Start() -> Omni::Fiber::Coroutine<ErrorCode> { co_return co_await Start(std::vector<char>{}); }
+auto VpnClient::Start() -> Omni::Fiber::Coroutine<ErrorCode> { co_return std::make_error_code(std::errc::invalid_argument); }
 
-auto VpnClient::Start(std::vector<char> encryptionKey) -> Omni::Fiber::Coroutine<ErrorCode> {
+auto VpnClient::Start(std::unique_ptr<RoutingMode> routingMode, std::vector<char> encryptionKey)
+    -> Omni::Fiber::Coroutine<ErrorCode> {
   if (_State == State::kRunning) {
     co_return ErrorCode{};
   }
+  if (!routingMode) {
+    co_return std::make_error_code(std::errc::invalid_argument);
+  }
   _Callbacks.OnVpnStateChanged(TunnelState::Starting, "VPN starting");
 
-  auto tun = _RoutingMode->CreateEndpoint(_Executor);
+  routingMode->AttachConnectionTracker(*_ConnectionTracker);
+
+  auto tun = routingMode->CreateEndpoint(_Executor);
   if (!tun) {
     auto err = Error(AppErrorCategory::kOperationAborted);
     BOOST_LOG_TRIVIAL(error) << "Failed to create TUN endpoint";
@@ -450,11 +453,11 @@ auto VpnClient::Start(std::vector<char> encryptionKey) -> Omni::Fiber::Coroutine
     co_return err;
   }
 
-  auto udpDynMux = _RoutingMode->CreateUdpDynMux(_Executor);
-  auto filters = _RoutingMode->CreateFilters(std::move(encryptionKey));
+  auto udpDynMux = routingMode->CreateUdpDynMux(_Executor);
+  auto filters = routingMode->CreateFilters(std::move(encryptionKey));
 
   assert(!_RunningContext.has_value());
-  _RunningContext.emplace(*this, std::move(tun), std::move(udpDynMux), std::move(filters));
+  _RunningContext.emplace(*this, std::move(routingMode), std::move(tun), std::move(udpDynMux), std::move(filters));
 
   auto err = co_await ServiceBase::Start();
   if (err) {
@@ -493,9 +496,17 @@ auto VpnClient::Stop() -> Omni::Fiber::Coroutine<ErrorCode> {
 auto VpnClient::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
   assert(_RunningContext.has_value());
 
-  auto err = co_await _ConnectionTracker->Start();
+  auto err = co_await _RunningContext->Mode->Start();
+  if (err) {
+    BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to start RoutingMode: " << err.message();
+    _RunningContext.reset();
+    co_return err;
+  }
+
+  err = co_await _ConnectionTracker->Start();
   if (err) {
     BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to start ConnectionTracker: " << err.message();
+    co_await _RunningContext->Mode->Stop();
     _RunningContext.reset();
     co_return err;
   }
@@ -504,6 +515,7 @@ auto VpnClient::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
   if (err) {
     BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to start Tun: " << err.message();
     co_await _ConnectionTracker->Stop();
+    co_await _RunningContext->Mode->Stop();
     _RunningContext.reset();
     co_return err;
   }
@@ -513,6 +525,7 @@ auto VpnClient::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
     BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to start UdpDynMux: " << err.message();
     co_await _RunningContext->Tun->Stop();
     co_await _ConnectionTracker->Stop();
+    co_await _RunningContext->Mode->Stop();
     _RunningContext.reset();
     co_return err;
   }
@@ -523,6 +536,7 @@ auto VpnClient::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
     co_await _RunningContext->UdpDynMux->Stop();
     co_await _RunningContext->Tun->Stop();
     co_await _ConnectionTracker->Stop();
+    co_await _RunningContext->Mode->Stop();
     _RunningContext.reset();
     co_return err;
   }
@@ -537,6 +551,7 @@ auto VpnClient::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
     co_await _RunningContext->UdpDynMux->Stop();
     co_await _RunningContext->Tun->Stop();
     co_await _ConnectionTracker->Stop();
+    co_await _RunningContext->Mode->Stop();
     _RunningContext.reset();
     co_return err;
   }
@@ -588,6 +603,7 @@ auto VpnClient::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
   co_await _RunningContext->UdpDynMux->Stop();
   co_await _RunningContext->Tun->Stop();
   co_await _ConnectionTracker->Stop();
+  co_await _RunningContext->Mode->Stop();
   _RunningContext->ChannelCall.DiscardAndClose();
   _RunningContext.reset();
 
@@ -749,7 +765,7 @@ auto VpnClient::MigrateTun() -> Omni::Fiber::Coroutine<ErrorCode> {
     BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to migrate TUN endpoint: _RunningContext not active";
     co_return Error(AppErrorCategory::kOperationAborted);
   }
-  auto newTun = _RoutingMode->CreateEndpoint(_Executor);
+  auto newTun = _RunningContext->Mode->CreateEndpoint(_Executor);
   if (!newTun) {
     BOOST_LOG_TRIVIAL(error) << GetName() << ": Failed to create new TUN endpoint during migration";
     co_return Error(AppErrorCategory::kOperationAborted);

@@ -114,7 +114,6 @@ public:
 private:
   struct PlatformContext {
     PolicyResolverAdapter PolicyResolver;
-    std::optional<std::reference_wrapper<gh::RoutingModeAndroid>> RoutingMode;
     std::unique_ptr<gh::VpnClient> Client;
     gh::base::LogConfiguration LogConfig;
     bool Running = true;
@@ -173,7 +172,6 @@ auto PlatformImpl::StopEngineContext(PlatformContext& context) -> Omni::Fiber::C
     if (errDp) {
       BOOST_LOG_TRIVIAL(error) << "Failed to stop VPN client: " << errDp.message();
     }
-    context.RoutingMode.reset();
     context.Client.reset();
   }
   co_return;
@@ -196,10 +194,7 @@ auto PlatformImpl::StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code
   auto future = promise.get_future();
   _TaskQueue.Push([this, &promise, &callbacks](auto& context) -> Omni::Fiber::Coroutine<void> {
     assert(!context.Client);
-    auto routingMode =
-        std::make_unique<gh::RoutingModeAndroid>(context.PolicyResolver, std::weak_ptr<gh::VpnSplitRule>{});
-    context.RoutingMode = *routingMode;
-    context.Client = std::make_unique<gh::VpnClient>(_IoContext.get_executor(), callbacks, std::move(routingMode),
+    context.Client = std::make_unique<gh::VpnClient>(_IoContext.get_executor(), callbacks,
                                                      std::weak_ptr<gh::VpnSplitRule>{});
     promise.set_value(ErrorCode{});
     co_return;
@@ -223,16 +218,15 @@ auto PlatformImpl::StartVpnWithFd(int tunFd, int32_t /*mtu*/, std::span<uint8_t>
   auto future = promise.get_future();
   std::vector<char> key(encryptionKey.begin(), encryptionKey.end());
   _TaskQueue.Push([&promise, tunFd, key = std::move(key)](auto& context) mutable -> Omni::Fiber::Coroutine<void> {
-    if (!context.Client || !context.RoutingMode.has_value()) {
+    if (!context.Client) {
       ::close(tunFd);
       promise.set_value(std::make_error_code(std::errc::operation_not_permitted));
       co_return;
     }
-    context.RoutingMode->get().SetTunFd(tunFd);
-    auto err = co_await context.Client->Start(std::move(key));
-    if (err) {
-      context.RoutingMode->get().DiscardPendingTunFd();
-    }
+    auto routingMode =
+        std::make_unique<gh::RoutingModeAndroid>(context.PolicyResolver, std::weak_ptr<gh::VpnSplitRule>{});
+    routingMode->SetTunFd(tunFd);
+    auto err = co_await context.Client->Start(std::move(routingMode), std::move(key));
     promise.set_value(err);
     co_return;
   });
@@ -243,15 +237,22 @@ auto PlatformImpl::MigrateTun(int tunFd) -> std::error_code {
   std::promise<ErrorCode> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise, tunFd](auto& context) -> Omni::Fiber::Coroutine<void> {
-    if (!context.Client || !context.RoutingMode.has_value()) {
+    if (!context.Client) {
       ::close(tunFd);
       promise.set_value(std::make_error_code(std::errc::operation_not_permitted));
       co_return;
     }
-    context.RoutingMode->get().SetTunFd(tunFd);
+    auto activeMode = context.Client->GetRoutingMode();
+    if (!activeMode.has_value()) {
+      ::close(tunFd);
+      promise.set_value(std::make_error_code(std::errc::operation_not_permitted));
+      co_return;
+    }
+    auto& androidMode = dynamic_cast<gh::RoutingModeAndroid&>(activeMode->get());
+    androidMode.SetTunFd(tunFd);
     auto err = co_await context.Client->MigrateTun();
     if (err) {
-      context.RoutingMode->get().DiscardPendingTunFd();
+      androidMode.DiscardPendingTunFd();
     }
     promise.set_value(ErrorCode{});
     co_return;

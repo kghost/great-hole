@@ -21,8 +21,8 @@
 #include "ExternalQueue.hpp"
 #include "InterfaceWin32.hpp"
 #include "Logger.hpp"
-#include "RoutingModeWinDivert.hpp"
 #include "ServiceBase.hpp"
+#include "WindowsLocalAddressMonitor.hpp"
 
 namespace gh::windows::network {
 

@@ -15,8 +15,6 @@
 #include "Asio.hpp"
 #include "BlockingCall.hpp"
 #include "Coroutine.hpp"
-#include "DnsCacheUtils.hpp"
-#include "DnsForwarder.hpp"
 #include "ErrorCode.hpp"
 #include "ExternalQueue.hpp"
 #include "Fiber.hpp"
@@ -24,7 +22,6 @@
 #include "Logger.hpp"
 #include "Manager.hpp"
 #include "PolicyEngine.hpp"
-#include "Process.hpp"
 #include "RoutingModeWinDivert.hpp"
 #include "Strings.hpp"
 #include "VpnClient.hpp"
@@ -92,11 +89,8 @@ public:
 private:
   struct PlatformContext {
     std::shared_ptr<gh::VpnSplitRule> VpnSplitRule;
-    std::shared_ptr<gh::VpnSplitRule> DnsCacheSplitRule;
     std::shared_ptr<gh::policy::PolicyEngine> PolicyEngine;
     std::shared_ptr<gh::windows::network::InterfaceMonitor> InterfaceMonitor;
-    std::shared_ptr<gh::dns::DnsForwarder> DnsForwarder;
-    std::optional<std::reference_wrapper<gh::RoutingModeWinDivert>> RoutingMode;
     std::unique_ptr<gh::VpnClient> Client;
     gh::base::LogConfiguration LogConfig;
     bool Running = true;
@@ -104,8 +98,6 @@ private:
 
   static auto StopEngineContext(PlatformContext& context) -> Omni::Fiber::Coroutine<void>;
   static void TryUnloadWinDivertDriver();
-  static void TryFlushWindowsDnsCache();
-  static void TryBindDnsCacheProcessPolicy(PlatformContext& context);
 
   void StartThread();
   void JoinThread();
@@ -171,54 +163,13 @@ void PlatformImpl::TryUnloadWinDivertDriver() {
   }
 }
 
-void PlatformImpl::TryFlushWindowsDnsCache() {
-  auto flushResult = gh::FlushWindowsDnsCache();
-  if (!flushResult) {
-    BOOST_LOG_TRIVIAL(warning) << "Failed to flush Windows DNS cache: " << flushResult.error().message();
-  }
-}
-
-void PlatformImpl::TryBindDnsCacheProcessPolicy(PlatformContext& context) {
-  if (!context.PolicyEngine || !context.DnsCacheSplitRule) {
-    return;
-  }
-  auto svc = gh::QueryWindowsService(L"Dnscache");
-  if (!svc || !svc->ProcessId.has_value()) {
-    BOOST_LOG_TRIVIAL(warning) << "Dnscache service PID unavailable; skipping DNS hijack policy binding";
-    return;
-  }
-  auto seq = gh::GetProcessSequence(*svc->ProcessId);
-  if (!seq.has_value()) {
-    BOOST_LOG_TRIVIAL(warning) << "Failed to resolve ProcessSequence for Dnscache PID " << *svc->ProcessId;
-    return;
-  }
-  PolicyRule rule{
-      .Action = PolicyRule::VpnSplitRoute{.Rules = context.DnsCacheSplitRule},
-      .Scope = PolicyScope::SingleProcess,
-  };
-  if (auto res = context.PolicyEngine->AddProcessPolicy(*seq, rule); !res) {
-    BOOST_LOG_TRIVIAL(warning) << "Failed to bind Dnscache policy for PID " << *svc->ProcessId << ": " << res.error();
-  } else {
-    BOOST_LOG_TRIVIAL(info) << "Bound Dnscache DNS hijack policy to PID " << *svc->ProcessId << " (seq=" << *seq << ")";
-  }
-}
-
 auto PlatformImpl::StopEngineContext(PlatformContext& context) -> Omni::Fiber::Coroutine<void> {
   const bool hadWinDivertUsers = context.Client != nullptr || context.PolicyEngine != nullptr;
-  if (context.DnsForwarder) {
-    auto errDns = co_await context.DnsForwarder->Stop();
-    if (errDns) {
-      BOOST_LOG_TRIVIAL(error) << "Failed to stop dns forwarder: " << errDns.message();
-    }
-    context.DnsForwarder.reset();
-    TryFlushWindowsDnsCache();
-  }
   if (context.Client) {
     auto errDp = co_await context.Client->Stop();
     if (errDp) {
       BOOST_LOG_TRIVIAL(error) << "Failed to stop VPN client: " << errDp.message();
     }
-    context.RoutingMode.reset();
     context.Client.reset();
   }
   if (context.InterfaceMonitor) {
@@ -235,7 +186,6 @@ auto PlatformImpl::StopEngineContext(PlatformContext& context) -> Omni::Fiber::C
     }
     context.PolicyEngine.reset();
   }
-  context.DnsCacheSplitRule.reset();
   context.VpnSplitRule.reset();
 
   if (hadWinDivertUsers) {
@@ -259,19 +209,16 @@ auto PlatformImpl::StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code
   auto future = promise.get_future();
   _TaskQueue.Push([this, &promise, &callbacks](auto& context) -> Omni::Fiber::Coroutine<void> {
     assert(!context.VpnSplitRule);
-    assert(!context.DnsCacheSplitRule);
     assert(!context.PolicyEngine);
     assert(!context.InterfaceMonitor);
     assert(!context.Client);
     context.VpnSplitRule = std::make_shared<gh::VpnSplitRule>();
-    context.DnsCacheSplitRule = std::make_shared<gh::VpnSplitRule>();
     context.PolicyEngine = std::make_shared<gh::policy::PolicyEngine>(_IoContext.get_executor(), context.VpnSplitRule);
     context.InterfaceMonitor = std::make_shared<gh::windows::network::InterfaceMonitor>(_IoContext.get_executor());
     auto err = co_await context.PolicyEngine->Start();
     if (err) {
       context.PolicyEngine.reset();
       context.InterfaceMonitor.reset();
-      context.DnsCacheSplitRule.reset();
       context.VpnSplitRule.reset();
       promise.set_value(err);
       co_return;
@@ -281,17 +228,12 @@ auto PlatformImpl::StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code
       co_await context.PolicyEngine->Stop();
       context.PolicyEngine.reset();
       context.InterfaceMonitor.reset();
-      context.DnsCacheSplitRule.reset();
       context.VpnSplitRule.reset();
       TryUnloadWinDivertDriver();
       promise.set_value(err);
       co_return;
     }
-    auto routingMode = std::make_unique<gh::RoutingModeWinDivert>(context.PolicyEngine->GetPolicySelector(),
-                                                                  context.VpnSplitRule, *context.InterfaceMonitor);
-    context.RoutingMode = *routingMode;
-    context.Client = std::make_unique<gh::VpnClient>(_IoContext.get_executor(), callbacks, std::move(routingMode),
-                                                     context.VpnSplitRule);
+    context.Client = std::make_unique<gh::VpnClient>(_IoContext.get_executor(), callbacks, context.VpnSplitRule);
     promise.set_value(ErrorCode{});
     co_return;
   });
@@ -317,42 +259,24 @@ auto PlatformImpl::StartVpnWinDivert(std::span<IpAddress> addresses, std::span<u
   std::vector<char> key(encryptionKey.begin(), encryptionKey.end());
   _TaskQueue.Push([this, &promise, key = std::move(key), addresses, dnsConfig,
                    &dnsCallbacks](auto& context) mutable -> Omni::Fiber::Coroutine<void> {
-    if (context.DnsForwarder) {
+    if (!context.Client || !context.PolicyEngine || !context.InterfaceMonitor) {
+      promise.set_value(std::make_error_code(std::errc::operation_not_permitted));
+      co_return;
+    }
+    if (context.Client->GetRoutingMode().has_value()) {
       promise.set_value(std::make_error_code(std::errc::already_connected));
       co_return;
     }
-    auto resolvedConfig = dnsConfig;
-    if (resolvedConfig.Listeners.empty()) {
-      resolvedConfig.Listeners.emplace_back(DnsEndpointListenerConfiguration{});
-    } else if (resolvedConfig.Listeners.size() == 1 &&
-               std::holds_alternative<DnsEndpointListenerConfiguration>(resolvedConfig.Listeners.front())) {
-      // Preserve single DnsEndpointListenerConfiguration tag.
-    } else {
-      promise.set_value(std::make_error_code(std::errc::invalid_argument));
-      co_return;
-    }
-    context.DnsForwarder =
-        std::make_shared<gh::dns::DnsForwarder>(_IoContext.get_executor(), std::move(resolvedConfig), dnsCallbacks,
-                                                context.VpnSplitRule, context.DnsCacheSplitRule);
-    auto errDns = co_await context.DnsForwarder->Start();
-    if (errDns) {
-      context.DnsForwarder.reset();
-      promise.set_value(errDns);
-      co_return;
-    }
-
-    context.RoutingMode->get().Configure(addresses);
-    TryBindDnsCacheProcessPolicy(context);
-    auto err = co_await context.Client->Start(std::move(key));
-    if (err) {
-      co_await context.DnsForwarder->Stop();
-      context.DnsForwarder.reset();
-      TryFlushWindowsDnsCache();
-      promise.set_value(err);
-      co_return;
-    }
-    TryFlushWindowsDnsCache();
-    promise.set_value(ErrorCode{});
+    auto routingMode = std::make_unique<gh::RoutingModeWinDivert>(
+        context.PolicyEngine->GetPolicySelector(), context.VpnSplitRule, *context.InterfaceMonitor, addresses,
+        gh::RoutingModeWinDivert::DnsForwarderOptions{
+            .Executor = _IoContext.get_executor(),
+            .Config = std::move(dnsConfig),
+            .Callbacks = dnsCallbacks,
+            .PolicyEngine = *context.PolicyEngine,
+        });
+    auto err = co_await context.Client->Start(std::move(routingMode), std::move(key));
+    promise.set_value(err);
     co_return;
   });
   return future.get();
@@ -365,14 +289,6 @@ auto PlatformImpl::StopVpn() -> std::error_code {
     ErrorCode err;
     if (context.Client) {
       err = co_await context.Client->Stop();
-    }
-    if (context.DnsForwarder) {
-      auto errDns = co_await context.DnsForwarder->Stop();
-      context.DnsForwarder.reset();
-      TryFlushWindowsDnsCache();
-      if (!err && errDns) {
-        err = errDns;
-      }
     }
     promise.set_value(err);
     co_return;
@@ -437,11 +353,20 @@ auto PlatformImpl::GetDnsForwarderConfiguration() -> DnsForwarderConfiguration {
   std::promise<DnsForwarderConfiguration> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise](auto& context) -> Omni::Fiber::Coroutine<void> {
-    if (!context.DnsForwarder) {
+    if (!context.Client) {
       promise.set_value(DnsForwarderConfiguration{});
       co_return;
     }
-    promise.set_value(context.DnsForwarder->GetConfiguration());
+    auto activeMode = context.Client->GetRoutingMode();
+    if (!activeMode.has_value()) {
+      promise.set_value(DnsForwarderConfiguration{});
+      co_return;
+    }
+    if (const auto* winDivertMode = dynamic_cast<const gh::RoutingModeWinDivert*>(&activeMode->get())) {
+      promise.set_value(winDivertMode->GetDnsForwarderConfiguration());
+      co_return;
+    }
+    promise.set_value(DnsForwarderConfiguration{});
     co_return;
   });
   return future.get();

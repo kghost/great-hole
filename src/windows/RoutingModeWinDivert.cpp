@@ -6,17 +6,21 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #include <variant>
 
 #include <boost/log/trivial.hpp>
 
+#include "DnsCacheUtils.hpp"
 #include "EndpointWinDivert.hpp"
 #include "ErrorCode.hpp"
 #include "PacketHeader.hpp"
+#include "Process.hpp"
 #include "Utils/Overload.hpp"
 #include "VpnClient.hpp"
+#include "WindowsService.hpp"
 
 namespace gh {
 
@@ -60,15 +64,11 @@ auto GetPacketIpAddress(Packet& packet) -> std::variant<std::monostate, PacketAd
 
 RoutingModeWinDivert::RoutingModeWinDivert(VpnPolicyResolverCallback& policyResolver,
                                            std::weak_ptr<VpnSplitRule> vpnSplitRule,
-                                           WindowsLocalAddressMonitor& windowsLocalAddressMonitor)
+                                           WindowsLocalAddressMonitor& windowsLocalAddressMonitor,
+                                           std::span<const Interface::IpAddress> addresses,
+                                           std::optional<DnsForwarderOptions> dnsOptions)
     : _PolicyResolver(policyResolver), _VpnSplitRule(std::move(vpnSplitRule)),
-      _WindowsLocalAddressMonitor(windowsLocalAddressMonitor) {}
-
-void RoutingModeWinDivert::AttachConnectionTracker(ConnectionTracker& tracker) { _ConnectionTracker = tracker; }
-
-void RoutingModeWinDivert::Configure(std::span<const Interface::IpAddress> addresses) {
-  _NatContext.Ip4Addresses.clear();
-  _NatContext.Ip6Addresses.clear();
+      _WindowsLocalAddressMonitor(windowsLocalAddressMonitor), _DnsOptions(std::move(dnsOptions)) {
   for (const auto& address : addresses) {
     std::visit(
         Overload{
@@ -78,8 +78,89 @@ void RoutingModeWinDivert::Configure(std::span<const Interface::IpAddress> addre
   }
 }
 
+void RoutingModeWinDivert::AttachConnectionTracker(ConnectionTracker& tracker) { _ConnectionTracker = tracker; }
+
+void RoutingModeWinDivert::TryFlushWindowsDnsCache() {
+  auto flushResult = FlushWindowsDnsCache();
+  if (!flushResult) {
+    BOOST_LOG_TRIVIAL(warning) << "Failed to flush Windows DNS cache: " << flushResult.error().message();
+  }
+}
+
+void RoutingModeWinDivert::TryBindDnsCacheProcessPolicy() {
+  if (!_DnsOptions.has_value() || !_DnsCacheSplitRule) {
+    return;
+  }
+  auto svc = QueryWindowsService(L"Dnscache");
+  if (!svc || !svc->ProcessId.has_value()) {
+    BOOST_LOG_TRIVIAL(warning) << "Dnscache service PID unavailable; skipping DNS hijack policy binding";
+    return;
+  }
+  auto seq = GetProcessSequence(*svc->ProcessId);
+  if (!seq.has_value()) {
+    BOOST_LOG_TRIVIAL(warning) << "Failed to resolve ProcessSequence for Dnscache PID " << *svc->ProcessId;
+    return;
+  }
+  Interface::PolicyRule rule{
+      .Action = Interface::PolicyRule::VpnSplitRoute{.Rules = _DnsCacheSplitRule},
+      .Scope = Interface::PolicyScope::SingleProcess,
+  };
+  if (auto res = _DnsOptions->PolicyEngine.AddProcessPolicy(*seq, rule); !res) {
+    BOOST_LOG_TRIVIAL(warning) << "Failed to bind Dnscache policy for PID " << *svc->ProcessId << ": " << res.error();
+  } else {
+    BOOST_LOG_TRIVIAL(info) << "Bound Dnscache DNS hijack policy to PID " << *svc->ProcessId << " (seq=" << *seq << ")";
+  }
+}
+
+auto RoutingModeWinDivert::Start() -> Omni::Fiber::Coroutine<ErrorCode> {
+  if (!_DnsOptions.has_value()) {
+    co_return ErrorCode{};
+  }
+  auto resolvedConfig = _DnsOptions->Config;
+  if (resolvedConfig.Listeners.empty()) {
+    resolvedConfig.Listeners.emplace_back(Interface::DnsEndpointListenerConfiguration{});
+  } else if (resolvedConfig.Listeners.size() == 1 &&
+             std::holds_alternative<Interface::DnsEndpointListenerConfiguration>(resolvedConfig.Listeners.front())) {
+    // Preserve single DnsEndpointListenerConfiguration tag.
+  } else {
+    co_return std::make_error_code(std::errc::invalid_argument);
+  }
+
+  _DnsCacheSplitRule = std::make_shared<VpnSplitRule>();
+  _DnsForwarder = std::make_shared<dns::DnsForwarder>(_DnsOptions->Executor, std::move(resolvedConfig),
+                                                      _DnsOptions->Callbacks, _VpnSplitRule, _DnsCacheSplitRule);
+  auto errDns = co_await _DnsForwarder->Start();
+  if (errDns) {
+    _DnsForwarder.reset();
+    _DnsCacheSplitRule.reset();
+    co_return errDns;
+  }
+
+  TryBindDnsCacheProcessPolicy();
+  TryFlushWindowsDnsCache();
+  co_return ErrorCode{};
+}
+
+auto RoutingModeWinDivert::Stop() -> Omni::Fiber::Coroutine<ErrorCode> {
+  if (!_DnsForwarder) {
+    co_return ErrorCode{};
+  }
+  auto errDns = co_await _DnsForwarder->Stop();
+  _DnsForwarder.reset();
+  _DnsCacheSplitRule.reset();
+  TryFlushWindowsDnsCache();
+  co_return errDns;
+}
+
 auto RoutingModeWinDivert::CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint> {
   return std::make_shared<WinDivert>(std::move(executor), "WinDivert", *this);
+}
+
+auto RoutingModeWinDivert::GetDnsForwarderConfiguration() const -> Interface::DnsForwarderConfiguration {
+  if (!_DnsForwarder) {
+    return Interface::DnsForwarderConfiguration{};
+  }
+  return _DnsForwarder->GetConfiguration();
 }
 
 auto RoutingModeWinDivert::SelectOutput(const ConnectionTracker::ConnectionKey& key)
