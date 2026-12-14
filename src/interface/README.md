@@ -59,7 +59,12 @@ namespace gh::Interface {
 - **`AddEndpoint(const PskType& psk, const std::string& address) -> VpnEndpoint`**: Registers a remote VPN server endpoint with its 16-byte pre-shared key and returns an opaque handle (`VpnEndpoint`).
 - **`RemoveEndpoint(VpnEndpoint endpoint)`**: Unregisters and destroys a previously added endpoint.
 - **`StartEndpoint(VpnEndpoint endpoint)`** / **`StopEndpoint(VpnEndpoint endpoint)`**: Starts or stops traffic on a registered endpoint.
-- **`GetTrafficStats(VpnEndpoint endpoint) -> std::optional<VpnTrafficStats>`**: Returns current byte/packet counters, tunnel state, and RTT (in ms) for the endpoint, or `std::nullopt` if the handle is expired or inactive.
+- **`GetTrafficStats(VpnEndpoint endpoint) -> std::optional<VpnTrafficStats>`**: Returns current byte/packet counters, endpoint `TunnelState`, and RTT (in ms) for any valid registered endpoint, or `std::nullopt` **only** if the handle is expired (removed via `RemoveEndpoint` or destroyed by `StopEngine`).
+  - `TunnelState::Stopped`: Endpoint is **not started** (`StartEndpoint` has not been called, or `StopEndpoint` has completed). Returns accumulated stats from prior runs and `RttMs == 0`.
+  - `TunnelState::Starting`: Endpoint is **started and connecting or reconnecting** (including when the peer is unreachable or after an unexpected disconnect). Returns accumulated stats and `RttMs == 0`.
+  - `TunnelState::Running`: Channel is established and active. Returns accumulated + current pipeline stats and live `RttMs`.
+  - `TunnelState::Stopping`: `StopEndpoint` is in progress. Returns accumulated (+ current pipeline if previously running) stats and live `RttMs` (or `0` if interrupted while starting).
+  - `TunnelState::Failed`: Only emitted as an event via `DataPlaneCallbacks::OnEndpointStateChanged` on startup/channel errors; it is not returned as a steady state by `GetTrafficStats`.
 
 ### Logging
 

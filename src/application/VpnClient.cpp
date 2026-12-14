@@ -837,32 +837,23 @@ auto VpnClient::GetConnections() const -> std::vector<Interface::TrackedConnecti
 auto VpnClient::GetTrafficStats(const std::weak_ptr<VpnClientSession>& weak)
     -> std::optional<Interface::VpnTrafficStats> {
   if (auto session = weak.lock(); session) {
-    TunnelState state = TunnelState::Stopped;
     switch (session->State.GetState()) {
     case VpnClientSession::State::kNone:
-      state = TunnelState::Stopped;
-      break;
+      return Interface::VpnTrafficStats{session->AccumulatedStats, TunnelState::Stopped, 0};
     case VpnClientSession::State::kStarting:
-      state = TunnelState::Starting;
-      break;
+      return Interface::VpnTrafficStats{session->AccumulatedStats, TunnelState::Starting, 0};
     case VpnClientSession::State::kStartInterrupted:
-      state = TunnelState::Stopping;
-      break;
-    case VpnClientSession::State::kRunning:
-      state = TunnelState::Running;
-      break;
-    case VpnClientSession::State::kStopping:
-      state = TunnelState::Stopping;
-      break;
-    }
-    if (session->State.IsState<VpnClientSession::State::kRunning>()) {
+      return Interface::VpnTrafficStats{session->AccumulatedStats, TunnelState::Stopping, 0};
+    case VpnClientSession::State::kRunning: {
       auto& data = session->State.GetData<VpnClientSession::State::kRunning>();
-      return Interface::VpnTrafficStats{session->AccumulatedStats + data.SessionPipeline->GetTrafficStats(), state,
-                                        data.Channel->GetRoundTripTime().count()};
-    } else if (session->State.IsState<VpnClientSession::State::kStopping>()) {
+      return Interface::VpnTrafficStats{session->AccumulatedStats + data.SessionPipeline->GetTrafficStats(),
+                                        TunnelState::Running, data.Channel->GetRoundTripTime().count()};
+    }
+    case VpnClientSession::State::kStopping: {
       auto& data = session->State.GetData<VpnClientSession::State::kStopping>();
-      return Interface::VpnTrafficStats{session->AccumulatedStats + data.SessionPipeline->GetTrafficStats(), state,
-                                        data.Channel->GetRoundTripTime().count()};
+      return Interface::VpnTrafficStats{session->AccumulatedStats + data.SessionPipeline->GetTrafficStats(),
+                                        TunnelState::Stopping, data.Channel->GetRoundTripTime().count()};
+    }
     }
   }
   return std::nullopt;

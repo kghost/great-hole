@@ -171,6 +171,18 @@ Sessions are represented by `VpnClientSession`, which manages its state via an e
 - Erases the channel from `UdpDynMux`, triggering `OnChannelClosed` which transitions `kStopping` -> `kNone` via `ActionStopped` and notifies `DataPlaneCallbacks` via `OnEndpointStateChanged` (`Stopped`).
 - `RemoveEndpoint` requires state `kNone` and erases the session from `_Sessions` (can be called before `Start()`, while running after `StopEndpoint`, or after `Stop()`).
 
+#### 6. Endpoint Traffic Stats (`VpnClient::GetTrafficStats`)
+
+`VpnClient::GetTrafficStats(weak)` returns `std::nullopt` **only** when `weak.lock()` fails (the session has been removed or destroyed). For any live session, it returns `Interface::VpnTrafficStats` mapped strictly from `VpnClientSession::State`:
+
+| `VpnClientSession::State` | `TunnelState` | Counters | `RttMs` |
+| :--- | :--- | :--- | :--- |
+| `kNone` (not started / stopped) | `Stopped` | `AccumulatedStats` | `0` |
+| `kStarting` (connecting / reconnecting / peer unreachable) | `Starting` | `AccumulatedStats` | `0` |
+| `kStartInterrupted` (stopping before established) | `Stopping` | `AccumulatedStats` | `0` |
+| `kRunning` (channel established) | `Running` | `AccumulatedStats + SessionPipeline->GetTrafficStats()` | `Channel->GetRoundTripTime().count()` |
+| `kStopping` (stopping active channel) | `Stopping` | `AccumulatedStats + SessionPipeline->GetTrafficStats()` | `Channel->GetRoundTripTime().count()` |
+
 ### Input & Output Packet Routing (`TunSideEndpoint`)
 
 - **Output Path (`TunSideEndpoint::Write`)**: Looks up outgoing packets in `ConnectionTracker::LookupAndUpdate<ConnectionDirectionOutput>` using a stack-allocated `RoutingMode::OutputSelector(_RoutingMode)`. On failure or drop, the packet is dropped; on success, it is routed via the returned `Mark`:

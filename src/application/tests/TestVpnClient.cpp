@@ -793,8 +793,15 @@ TEST(VpnClientTest, TrafficStatsWithRtt) {
     EXPECT_FALSE(co_await udpClient->Start());
     EXPECT_FALSE(co_await connTrack->Start());
 
-    // Before session channel is established/registered, stats should be nullopt
+    // Before StartEndpoint (kNone), stats should report Stopped
     auto session = connTrack->AddEndpoint(psk, boost::lexical_cast<std::string>(udpClient->LocalEndpoint()));
+    auto beforeStartStats = connTrack->GetTrafficStats(session);
+    EXPECT_TRUE(beforeStartStats.has_value());
+    if (beforeStartStats.has_value()) {
+      EXPECT_EQ(beforeStartStats->State, Interface::TunnelState::Stopped);
+      EXPECT_EQ(beforeStartStats->RttMs, 0);
+    }
+
     co_await connTrack->StartEndpoint(session);
     auto sharedSession = session.lock();
     EXPECT_NE(sharedSession, nullptr);
@@ -808,8 +815,13 @@ TEST(VpnClientTest, TrafficStatsWithRtt) {
     }
     resolvedSession = sharedSession;
 
+    // While started but not yet established (kStarting), stats should report Starting
     auto initialStats = connTrack->GetTrafficStats(session);
-    EXPECT_FALSE(initialStats.has_value());
+    EXPECT_TRUE(initialStats.has_value());
+    if (initialStats.has_value()) {
+      EXPECT_EQ(initialStats->State, Interface::TunnelState::Starting);
+      EXPECT_EQ(initialStats->RttMs, 0);
+    }
 
     // Connect client to server to establish pipeline and running session
     TestTarget clientTarget3;
@@ -817,22 +829,33 @@ TEST(VpnClientTest, TrafficStatsWithRtt) {
     auto clientChannel = co_await udpClient->CreateChannel(psk, clientTarget3, resolver3);
     EXPECT_NE(clientChannel, nullptr);
 
-    while (!connTrack->GetTrafficStats(session).has_value()) {
+    while (true) {
+      auto currentStats = connTrack->GetTrafficStats(session);
+      if (currentStats.has_value() && currentStats->State == Interface::TunnelState::Running) {
+        break;
+      }
       boost::asio::steady_timer waitTimer(io.get_executor());
       waitTimer.expires_after(std::chrono::milliseconds(10));
       co_await waitTimer.async_wait(Omni::Fiber::AsioUseFiber);
     }
 
-    // Now stats should be available and RttMs should be initialized/retrieved
+    // Now stats should be Running and RttMs should be initialized/retrieved
     auto stats = connTrack->GetTrafficStats(session);
     EXPECT_TRUE(stats.has_value());
     if (stats.has_value()) {
+      EXPECT_EQ(stats->State, Interface::TunnelState::Running);
       EXPECT_EQ(stats->RttMs, 0); // initial default value
     }
 
     // Cleanup
     co_await connTrack->Stop();
     co_await udpClient->Stop();
+
+    // After removing the endpoint and dropping all strong refs, expired handle should return nullopt
+    connTrack->RemoveEndpoint(session);
+    sharedSession.reset();
+    resolvedSession.reset();
+    EXPECT_FALSE(connTrack->GetTrafficStats(session).has_value());
 
     co_await current.WaitAll();
     testPassed = true;
@@ -1287,16 +1310,28 @@ TEST(VpnClientTest, AccumulatedStatsAcrossReconnect) {
     auto stats1 = VpnClient::GetTrafficStats(sessionWeak);
     EXPECT_TRUE(stats1.has_value());
     if (stats1.has_value()) {
+      EXPECT_EQ(stats1->State, Interface::TunnelState::Running);
       EXPECT_EQ(stats1->ForwardPackets, 1U);
       EXPECT_EQ(stats1->BackwardPackets, 1U);
       EXPECT_GE(stats1->ForwardBytes, fwdSize1);
       EXPECT_EQ(stats1->BackwardBytes, bwdSize1);
     }
 
-    // Stop channel (kRunning -> kStopping -> kNone), stats should be accumulated
+    // Stop channel (kRunning -> kStopping -> kNone), stats should report Stopped with accumulated counters
     co_await udpClient->RemoveChannel(clientChannel);
     co_await connTrack->StopEndpoint(sessionWeak);
-    EXPECT_FALSE(VpnClient::GetTrafficStats(sessionWeak).has_value());
+    auto stoppedStats = VpnClient::GetTrafficStats(sessionWeak);
+    EXPECT_TRUE(stoppedStats.has_value());
+    if (stoppedStats.has_value()) {
+      EXPECT_EQ(stoppedStats->State, Interface::TunnelState::Stopped);
+      EXPECT_EQ(stoppedStats->RttMs, 0);
+      EXPECT_EQ(stoppedStats->ForwardPackets, 1U);
+      EXPECT_EQ(stoppedStats->BackwardPackets, 1U);
+      if (stats1.has_value()) {
+        EXPECT_EQ(stoppedStats->ForwardBytes, stats1->ForwardBytes);
+        EXPECT_EQ(stoppedStats->BackwardBytes, stats1->BackwardBytes);
+      }
+    }
     EXPECT_EQ(resolvedSession->AccumulatedStats.ForwardPackets, 1U);
     EXPECT_EQ(resolvedSession->AccumulatedStats.BackwardPackets, 1U);
     if (stats1.has_value()) {
@@ -1304,8 +1339,16 @@ TEST(VpnClientTest, AccumulatedStatsAcrossReconnect) {
       EXPECT_EQ(resolvedSession->AccumulatedStats.BackwardBytes, stats1->BackwardBytes);
     }
 
-    // Reconnect channel and send more traffic; GetStats should reflect accumulated + current pipeline stats
+    // Reconnect channel and send more traffic; GetStats should report Starting while connecting, then Running
     co_await connTrack->StartEndpoint(sessionWeak);
+    auto startingStats = VpnClient::GetTrafficStats(sessionWeak);
+    EXPECT_TRUE(startingStats.has_value());
+    if (startingStats.has_value()) {
+      EXPECT_EQ(startingStats->State, Interface::TunnelState::Starting);
+      EXPECT_EQ(startingStats->RttMs, 0);
+      EXPECT_EQ(startingStats->ForwardPackets, 1U);
+      EXPECT_EQ(startingStats->BackwardPackets, 1U);
+    }
     clientChannel = co_await udpClient->CreateChannel(psk, clientTarget, resolver);
     EXPECT_NE(clientChannel, nullptr);
 
@@ -1319,6 +1362,7 @@ TEST(VpnClientTest, AccumulatedStatsAcrossReconnect) {
     auto stats2 = VpnClient::GetTrafficStats(sessionWeak);
     EXPECT_TRUE(stats2.has_value());
     if (stats2.has_value() && stats1.has_value()) {
+      EXPECT_EQ(stats2->State, Interface::TunnelState::Running);
       EXPECT_EQ(stats2->ForwardPackets, 2U);
       EXPECT_EQ(stats2->BackwardPackets, 2U);
       EXPECT_GE(stats2->ForwardBytes, stats1->ForwardBytes + fwdSize2);

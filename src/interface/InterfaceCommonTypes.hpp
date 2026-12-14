@@ -42,6 +42,13 @@ template <AddressTypes AddressType> struct InterfaceAddress {
 };
 
 enum class LogLevel : std::uint8_t { Trace = 0, Debug = 1, Info = 2, Warning = 3, Error = 4, Fatal = 5, Off = 6 };
+// Lifecycle state for the VPN data plane and individual VpnEndpoints.
+// For endpoints:
+//   Starting: StartEndpoint called; connecting or reconnecting to peer (including when peer is unreachable).
+//   Running:  Channel established and actively forwarding traffic.
+//   Stopping: StopEndpoint in progress.
+//   Stopped:  Not started (before StartEndpoint, or after StopEndpoint completes).
+//   Failed:   Transient error notification emitted via DataPlaneCallbacks (not a steady GetTrafficStats state).
 enum class TunnelState : std::uint8_t { Starting = 0, Running = 1, Stopping = 2, Stopped = 3, Failed = 4 };
 enum class PolicyScope : std::uint8_t { SingleProcess, ProcessSubtree };
 

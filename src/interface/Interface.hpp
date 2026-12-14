@@ -59,6 +59,9 @@ public:
   virtual void StartEndpoint(VpnEndpoint endpoint) = 0;
   virtual void StopEndpoint(VpnEndpoint endpoint) = 0;
 
+  // Returns traffic counters, current TunnelState, and RTT (ms) for a valid registered endpoint,
+  // or std::nullopt only if the endpoint handle has expired (removed or engine stopped).
+  // When Stopped or Starting (connecting/reconnecting), returns accumulated stats with RttMs == 0.
   virtual auto GetTrafficStats(VpnEndpoint endpoint) -> std::optional<VpnTrafficStats> = 0;
 
   // Logging Interface
