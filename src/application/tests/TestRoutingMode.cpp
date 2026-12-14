@@ -140,7 +140,7 @@ TEST(RoutingModeTest, WinDivertModeSnatAndInputDrop) {
       Interface::Ip4Address{{10, 0, 0, 2}},
       Interface::Ip6Address{{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2}},
   };
-  mode.Configure(addrs, 1400);
+  mode.Configure(addrs);
 
   // Output IPv4 -> RouteVia + Snat4
   auto snat4Action = mode.SelectOutput(MakeIp4UdpKey());
@@ -236,7 +236,7 @@ TEST(RoutingModeTest, WinDivertModeUnsupportedPacketBypass) {
       Interface::Ip4Address{{10, 0, 0, 2}},
       Interface::Ip6Address{{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2}},
   };
-  mode.Configure(addrs, 1400);
+  mode.Configure(addrs);
   resolver.NextAction = Interface::PolicyRule::EndpointRoute{.Endpoint = session};
 
   // Unicast ICMPv6 Neighbor Solicitation (Type 135) to link-local gateway fe80::1 -> Result::Bypass (no mark)

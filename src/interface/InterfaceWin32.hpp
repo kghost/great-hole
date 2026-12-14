@@ -105,7 +105,7 @@ public:
   PlatformInterfaceWin32(PlatformInterfaceWin32&&) = delete;
   auto operator=(PlatformInterfaceWin32&&) -> PlatformInterfaceWin32& = delete;
 
-  virtual auto StartVpnWinDivert(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryptionKey,
+  virtual auto StartVpnWinDivert(std::span<IpAddress> addresses, std::span<uint8_t> encryptionKey,
                                  const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks)
       -> std::error_code = 0;
   virtual auto GetDnsForwarderConfiguration() -> DnsForwarderConfiguration = 0;

@@ -66,7 +66,7 @@ RoutingModeWinDivert::RoutingModeWinDivert(VpnPolicyResolverCallback& policyReso
 
 void RoutingModeWinDivert::AttachConnectionTracker(ConnectionTracker& tracker) { _ConnectionTracker = tracker; }
 
-void RoutingModeWinDivert::Configure(std::span<const Interface::IpAddress> addresses, int32_t mtu) {
+void RoutingModeWinDivert::Configure(std::span<const Interface::IpAddress> addresses) {
   _NatContext.Ip4Addresses.clear();
   _NatContext.Ip6Addresses.clear();
   for (const auto& address : addresses) {
@@ -76,7 +76,6 @@ void RoutingModeWinDivert::Configure(std::span<const Interface::IpAddress> addre
             [this](const Interface::Ip6Address& addr) -> void { _NatContext.Ip6Addresses.emplace_back(addr.Bytes); }},
         address);
   }
-  _NatContext.Mtu = mtu;
 }
 
 auto RoutingModeWinDivert::CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint> {

@@ -48,7 +48,7 @@ sequenceDiagram
     DP-->>Client: Returns VpnEndpoint (weak_ptr<VpnClientSession>)
 
     Note over Client, Asio: Stage 3: Starting the VPN Data Plane
-    Client->>Impl: StartVpnWinDivert(addresses, mtu, key, dnsConfig, dnsCallbacks)
+    Client->>Impl: StartVpnWinDivert(addresses, key, dnsConfig, dnsCallbacks)
     Impl->>Queue: Push(lambda task)
     Client->>Client: future.get() (Blocks)
     

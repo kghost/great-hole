@@ -52,7 +52,7 @@ public:
   auto operator=(RoutingModeWinDivert&&) -> RoutingModeWinDivert& = delete;
 
   void AttachConnectionTracker(ConnectionTracker& tracker) override;
-  void Configure(std::span<const Interface::IpAddress> addresses, int32_t mtu);
+  void Configure(std::span<const Interface::IpAddress> addresses);
   auto CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint> override;
 
   auto SelectOutput(const ConnectionTracker::ConnectionKey& key)
@@ -68,7 +68,6 @@ private:
   struct NatContext {
     std::vector<boost::asio::ip::address_v4> Ip4Addresses;
     std::vector<boost::asio::ip::address_v6> Ip6Addresses;
-    int32_t Mtu{0};
   };
 
   VpnPolicyResolverCallback& _PolicyResolver;

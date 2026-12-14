@@ -78,7 +78,7 @@ On `_WIN32`, `PlatformInterface` inherits from `PlatformInterfaceWin32`, adding 
 
 ### WinDivert VPN & DNS Forwarder
 
-- **`StartVpnWinDivert(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryptionKey, const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks) -> std::error_code`**: Starts the local DNS forwarder and the WinDivert-backed VPN tunnel data plane with the assigned local IP addresses, MTU, and symmetric encryption key. `dnsCallbacks` must remain valid until `StopVpn()` (or `StopEngine()`) returns.
+- **`StartVpnWinDivert(std::span<IpAddress> addresses, std::span<uint8_t> encryptionKey, const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks) -> std::error_code`**: Starts the local DNS forwarder and the WinDivert-backed VPN tunnel data plane with the assigned local IP addresses and symmetric encryption key. `dnsCallbacks` must remain valid until `StopVpn()` (or `StopEngine()`) returns.
   - `dnsConfig.Listeners` must contain either **0** entries (in which case Windows injects `DnsEndpointListenerConfiguration{}`) or **1** `DnsEndpointListenerConfiguration{}` tag. Passing `DnsListenerConfiguration` or more than one listener returns `std::errc::invalid_argument`. `dnsConfig.DohAction` configures the routing action for DoH/DoT ports (default `PolicyRule::ByPassRoute{}`).
 - **`GetDnsForwarderConfiguration() -> DnsForwarderConfiguration`**: Retrieves the currently active DNS forwarder configuration.
 
@@ -184,7 +184,7 @@ void RunExample() {
 
   gh::Interface::DnsForwarderConfiguration dnsConfig{ /* upstream pools & routes */ };
   MyDnsCallbacks dnsCallbacks;
-  if (auto ec = platform->StartVpnWinDivert(addrs, 1400, key, dnsConfig, dnsCallbacks); !ec) {
+  if (auto ec = platform->StartVpnWinDivert(addrs, key, dnsConfig, dnsCallbacks); !ec) {
     platform->StartEndpoint(endpoint);
     // ... active session ...
     platform->StopEndpoint(endpoint);

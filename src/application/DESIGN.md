@@ -125,7 +125,7 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
 - **`RoutingModeAndroid` (`src/android/RoutingModeAndroid.hpp/.cpp`)**:
   - Inherits `RoutingModeTun` and manages Android's `VpnService` TUN file descriptor via `SetTunFd(int)` / `DiscardPendingTunFd()` (closing unconsumed FDs automatically) and `CreateEndpoint(executor)` (`EndpointTun`).
 - **`RoutingModeWinDivert` (Windows WinDivert + SNAT Mode, `_WIN32`)**:
-  - Owns `_NatContext` (`Ip4Addresses`, `Ip6Addresses`, `Mtu`), configured via `Configure(addresses, mtu)`.
+  - Owns `_NatContext` (`Ip4Addresses`, `Ip6Addresses`), configured via `Configure(addresses)`.
   - Receives `_ConnectionTracker` via `AttachConnectionTracker(ConnectionTracker&)`.
   - Implements `WinDivertRouteCallback` (`WinDivertRouteOutbound` for non-host/loopback/multicast bypass + conntrack output lookup, and `WinDivertRouteInbound` for destination `InterfaceIndex` resolution via `WindowsLocalAddressMonitor`) and `CreateEndpoint(executor)` (`EndpointWinDivert`).
   - `SelectOutput`: Resolves policy into `Bypass`, `Discard`, `DnsForward{listener}` (no NAT), or `EndpointRoute` with `Snat4`/`Snat6` using `_NatContext.Ip4Addresses[0]` / `Ip6Addresses[0]` (or `Discard` if the session is expired or the address family has no tunnel IP).

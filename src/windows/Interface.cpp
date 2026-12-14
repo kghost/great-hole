@@ -57,7 +57,7 @@ public:
   auto GetTrafficStats(VpnEndpoint endpoint) -> std::optional<VpnTrafficStats> override;
 
   // PlatformInterfaceWin32
-  auto StartVpnWinDivert(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryptionKey,
+  auto StartVpnWinDivert(std::span<IpAddress> addresses, std::span<uint8_t> encryptionKey,
                          const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks)
       -> std::error_code override;
   auto GetDnsForwarderConfiguration() -> DnsForwarderConfiguration override;
@@ -309,13 +309,13 @@ auto PlatformImpl::StopEngine() -> std::error_code {
   return future.get();
 }
 
-auto PlatformImpl::StartVpnWinDivert(std::span<IpAddress> addresses, int32_t mtu, std::span<uint8_t> encryptionKey,
+auto PlatformImpl::StartVpnWinDivert(std::span<IpAddress> addresses, std::span<uint8_t> encryptionKey,
                                      const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks)
     -> std::error_code {
   std::promise<ErrorCode> promise;
   auto future = promise.get_future();
   std::vector<char> key(encryptionKey.begin(), encryptionKey.end());
-  _TaskQueue.Push([this, &promise, key = std::move(key), addresses, mtu, dnsConfig,
+  _TaskQueue.Push([this, &promise, key = std::move(key), addresses, dnsConfig,
                    &dnsCallbacks](auto& context) mutable -> Omni::Fiber::Coroutine<void> {
     if (context.DnsForwarder) {
       promise.set_value(std::make_error_code(std::errc::already_connected));
@@ -341,7 +341,7 @@ auto PlatformImpl::StartVpnWinDivert(std::span<IpAddress> addresses, int32_t mtu
       co_return;
     }
 
-    context.RoutingMode->get().Configure(addresses, mtu);
+    context.RoutingMode->get().Configure(addresses);
     TryBindDnsCacheProcessPolicy(context);
     auto err = co_await context.Client->Start(std::move(key));
     if (err) {
