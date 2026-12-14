@@ -194,8 +194,7 @@ auto PlatformImpl::StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code
   auto future = promise.get_future();
   _TaskQueue.Push([this, &promise, &callbacks](auto& context) -> Omni::Fiber::Coroutine<void> {
     assert(!context.Client);
-    context.Client = std::make_unique<gh::VpnClient>(_IoContext.get_executor(), callbacks,
-                                                     std::weak_ptr<gh::VpnSplitRule>{});
+    context.Client = std::make_unique<gh::VpnClient>(_IoContext.get_executor(), callbacks);
     promise.set_value(ErrorCode{});
     co_return;
   });

@@ -406,24 +406,22 @@ auto VpnClient::ChannelSideEndpoint::Write(Packet& packet, Cancel& cancel) -> Om
 
 VpnClient::RunningContext::RunningContext(VpnClient& parent, std::unique_ptr<RoutingMode> mode,
                                           std::shared_ptr<Endpoint> tun, std::shared_ptr<gh::UdpDynMux> udpDynMux,
-                                          std::vector<std::shared_ptr<Filter>> filters)
+                                          std::vector<std::shared_ptr<Filter>> filters,
+                                          std::weak_ptr<gh::VpnSplitRule> vpnSplitRule)
     : Mode(std::move(mode)), Tun(std::move(tun)), UdpDynMux(std::move(udpDynMux)), Filters(std::move(filters)),
+      VpnSplitRule(std::move(vpnSplitRule)),
       TunSide(std::make_shared<TunSideEndpoint>(parent, *parent._ConnectionTracker, *Mode)) {
   UdpDynMux->SetChannelNotification(parent);
 }
 
-VpnClient::VpnClient(boost::asio::any_io_executor executor, Interface::DataPlaneCallbacks& callbacks,
-                     std::weak_ptr<VpnSplitRule> vpnSplitRule)
+VpnClient::VpnClient(boost::asio::any_io_executor executor, Interface::DataPlaneCallbacks& callbacks)
     : _Executor(std::move(executor)), _Callbacks(callbacks),
-      _ConnectionTracker(std::make_shared<ConnectionTracker>(_Executor)), _VpnSplitRule(std::move(vpnSplitRule)) {}
+      _ConnectionTracker(std::make_shared<ConnectionTracker>(_Executor)) {}
 
 VpnClient::~VpnClient() {
   assert(!_RunningContext.has_value());
   for (const auto& session : _Sessions) {
     assert(session->State.IsState<VpnClientSession::State::kNone>());
-  }
-  if (auto splitRule = _VpnSplitRule.lock()) {
-    splitRule->RemoveCallback(*this);
   }
 }
 
@@ -433,8 +431,8 @@ auto VpnClient::GetName() const -> std::string {
 
 auto VpnClient::Start() -> Omni::Fiber::Coroutine<ErrorCode> { co_return std::make_error_code(std::errc::invalid_argument); }
 
-auto VpnClient::Start(std::unique_ptr<RoutingMode> routingMode, std::vector<char> encryptionKey)
-    -> Omni::Fiber::Coroutine<ErrorCode> {
+auto VpnClient::Start(std::unique_ptr<RoutingMode> routingMode, std::vector<char> encryptionKey,
+                      std::weak_ptr<VpnSplitRule> vpnSplitRule) -> Omni::Fiber::Coroutine<ErrorCode> {
   if (_State == State::kRunning) {
     co_return ErrorCode{};
   }
@@ -457,17 +455,14 @@ auto VpnClient::Start(std::unique_ptr<RoutingMode> routingMode, std::vector<char
   auto filters = routingMode->CreateFilters(std::move(encryptionKey));
 
   assert(!_RunningContext.has_value());
-  _RunningContext.emplace(*this, std::move(routingMode), std::move(tun), std::move(udpDynMux), std::move(filters));
+  _RunningContext.emplace(*this, std::move(routingMode), std::move(tun), std::move(udpDynMux), std::move(filters),
+                          std::move(vpnSplitRule));
 
   auto err = co_await ServiceBase::Start();
   if (err) {
     BOOST_LOG_TRIVIAL(error) << "Failed to start VpnClient: " << err.message();
     _Callbacks.OnVpnStateChanged(TunnelState::Failed, err.message());
     co_return err;
-  }
-
-  if (auto splitRule = _VpnSplitRule.lock()) {
-    splitRule->AddCallback(*this);
   }
 
   _Callbacks.OnVpnStateChanged(TunnelState::Running, "VPN tunnel established");
@@ -479,10 +474,6 @@ auto VpnClient::Stop() -> Omni::Fiber::Coroutine<ErrorCode> {
     co_return ErrorCode{};
   }
   _Callbacks.OnVpnStateChanged(TunnelState::Stopping, "VPN stopping");
-
-  if (auto splitRule = _VpnSplitRule.lock()) {
-    splitRule->RemoveCallback(*this);
-  }
 
   auto err = co_await ServiceBase::Stop();
   if (err) {
@@ -555,6 +546,10 @@ auto VpnClient::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
     _RunningContext.reset();
     co_return err;
   }
+
+  if (auto splitRule = _RunningContext->VpnSplitRule.lock()) {
+    splitRule->AddCallback(*this);
+  }
   co_return ErrorCode{};
 }
 
@@ -582,6 +577,9 @@ auto VpnClient::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
   BOOST_LOG_TRIVIAL(info) << name << " stopping";
 
   assert(_RunningContext.has_value());
+  if (auto splitRule = _RunningContext->VpnSplitRule.lock()) {
+    splitRule->RemoveCallback(*this);
+  }
   if (_RunningContext->TunPipeline) {
     co_await _RunningContext->TunPipeline->Stop();
     _RunningContext->TunPipeline.reset();

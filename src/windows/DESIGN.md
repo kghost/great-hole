@@ -54,7 +54,7 @@ sequenceDiagram
     
     Asio->>Queue: co_await Task
     Queue-->>Asio: Pop Task
-    Asio->>DP: Construct RoutingModeWinDivert & Start(mode, key)
+    Asio->>DP: Construct RoutingModeWinDivert & Start(mode, key, vpnSplitRule)
     Asio->>Client: promise.set_value() (Unblocks)
     Client-->>Client: Returns std::error_code
 ```
@@ -70,8 +70,8 @@ Located in `src/interface/Interface.hpp`, this is a pure virtual C++ interface. 
 Located in `src/windows/Interface.cpp`, this is the concrete Windows implementation. It inherits from `gh::Interface::PlatformInterface`.
 - It implements the virtual interface functions.
 - It instantiates and owns the `boost::asio::io_context` and runs the dedicated Asio runner thread.
-- `StartEngine()` creates `context.VpnSplitRule` (`std::shared_ptr<gh::VpnSplitRule>`), initializes and starts `PolicyEngine` (passing `context.VpnSplitRule` so `_CurrentProcess` is registered with `PolicyRule::VpnSplitRoute`) and `InterfaceMonitor`, and constructs `context.Client` (`gh::VpnClient` with `context.VpnSplitRule`) once for the engine's lifetime.
-- `StartVpnWinDivert()` constructs a per-run `gh::RoutingModeWinDivert` (`src/windows/RoutingModeWinDivert.hpp/.cpp`) with the tunnel IP addresses and `DnsForwarderOptions`, then hands ownership to `context.Client->Start(std::move(routingMode), std::move(key))`.
+- `StartEngine()` creates `context.VpnSplitRule` (`std::shared_ptr<gh::VpnSplitRule>`), initializes and starts `PolicyEngine` (passing `context.VpnSplitRule` so `_CurrentProcess` is registered with `PolicyRule::VpnSplitRoute`) and `InterfaceMonitor`, and constructs `context.Client` (`gh::VpnClient`) once for the engine's lifetime.
+- `StartVpnWinDivert()` constructs a per-run `gh::RoutingModeWinDivert` (`src/windows/RoutingModeWinDivert.hpp/.cpp`) with the tunnel IP addresses and `DnsForwarderOptions`, then hands ownership to `context.Client->Start(std::move(routingMode), std::move(key), context.VpnSplitRule)`.
   - Inside `RoutingModeWinDivert::Start()`, it validates `dnsConfig.Listeners` (allowing 0 or 1 `DnsEndpointListenerConfiguration`, inserting a default `DnsEndpointListenerConfiguration{}` when empty), creates `_DnsCacheSplitRule` and `_DnsForwarder` (`gh::dns::DnsForwarder`), starts `_DnsForwarder`, resolves the Windows `Dnscache` service PID (`QueryWindowsService(L"Dnscache")`) and `ProcessSequence` (`GetProcessSequence`), binds `PolicyRule::VpnSplitRoute{.Rules = _DnsCacheSplitRule}` (`PolicyScope::SingleProcess`) in `PolicyEngine`, and calls `FlushWindowsDnsCache()`.
   - `RoutingModeWinDivert::Stop()` (invoked on `StopVpn()`, `VpnClient::DoStart()` failure rollback, and `StopEngineContext()`) stops and resets `_DnsForwarder` and `_DnsCacheSplitRule`, and calls `FlushWindowsDnsCache()`.
   - `GetDnsForwarderConfiguration()` queries the active `RoutingModeWinDivert` via `context.Client->GetRoutingMode()`.

@@ -73,8 +73,7 @@ public:
     ValueType _Value;
   };
 
-  VpnClient(boost::asio::any_io_executor executor, Interface::DataPlaneCallbacks& callbacks,
-            std::weak_ptr<VpnSplitRule> vpnSplitRule = {});
+  VpnClient(boost::asio::any_io_executor executor, Interface::DataPlaneCallbacks& callbacks);
   ~VpnClient() override;
 
   VpnClient(const VpnClient&) = delete;
@@ -98,8 +97,8 @@ public:
   }
 
   auto Start() -> Omni::Fiber::Coroutine<ErrorCode> override;
-  auto Start(std::unique_ptr<RoutingMode> routingMode, std::vector<char> encryptionKey = {})
-      -> Omni::Fiber::Coroutine<ErrorCode>;
+  auto Start(std::unique_ptr<RoutingMode> routingMode, std::vector<char> encryptionKey = {},
+             std::weak_ptr<VpnSplitRule> vpnSplitRule = {}) -> Omni::Fiber::Coroutine<ErrorCode>;
   auto Stop() -> Omni::Fiber::Coroutine<ErrorCode> override;
   auto MigrateTun() -> Omni::Fiber::Coroutine<ErrorCode>;
 
@@ -113,8 +112,7 @@ public:
       -> std::optional<Interface::PolicyRule::RoutingAction> override;
   [[nodiscard]] auto GetConnections() const -> std::vector<Interface::TrackedConnectionInfo>;
 
-  static auto GetTrafficStats(const std::weak_ptr<VpnClientSession>& weak)
-      -> std::optional<Interface::VpnTrafficStats>;
+  static auto GetTrafficStats(const std::weak_ptr<VpnClientSession>& weak) -> std::optional<Interface::VpnTrafficStats>;
 
   auto OnChannelEstablished(UdpDynMux::ChannelNotificationTarget& target) -> Omni::Fiber::Coroutine<void> override;
   auto OnChannelClosed(UdpDynMux::ChannelNotificationTarget& target) -> Omni::Fiber::Coroutine<void> override;
@@ -132,12 +130,14 @@ private:
     };
 
     RunningContext(VpnClient& parent, std::unique_ptr<RoutingMode> mode, std::shared_ptr<Endpoint> tun,
-                   std::shared_ptr<gh::UdpDynMux> udpDynMux, std::vector<std::shared_ptr<Filter>> filters);
+                   std::shared_ptr<gh::UdpDynMux> udpDynMux, std::vector<std::shared_ptr<Filter>> filters,
+                   std::weak_ptr<gh::VpnSplitRule> vpnSplitRule);
 
     std::unique_ptr<RoutingMode> Mode;
     std::shared_ptr<Endpoint> Tun;
     std::shared_ptr<gh::UdpDynMux> UdpDynMux;
     std::vector<std::shared_ptr<Filter>> Filters;
+    std::weak_ptr<gh::VpnSplitRule> VpnSplitRule;
     std::shared_ptr<TunSideEndpoint> TunSide;
     std::shared_ptr<Pipeline> TunPipeline;
     Omni::Fiber::RemoteCall ChannelCall;
@@ -151,7 +151,6 @@ private:
   boost::asio::any_io_executor _Executor;
   Interface::DataPlaneCallbacks& _Callbacks;
   std::shared_ptr<ConnectionTracker> _ConnectionTracker;
-  std::weak_ptr<VpnSplitRule> _VpnSplitRule;
 
   std::set<std::shared_ptr<VpnClientSession>, std::owner_less<>> _Sessions;
   std::optional<RunningContext> _RunningContext;

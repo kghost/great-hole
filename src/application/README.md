@@ -52,8 +52,8 @@ The `great-hole-application` module provides high-level application components f
 `RoutingMode` (`RoutingModeTun` base for direct TUN selection, `RoutingModeAndroid` for Android `tunFd` endpoints, `RoutingModeWinDivert` for Windows WinDivert + SNAT mode, and `RoutingModeForTests` for unit tests) encapsulates all platform-specific endpoint creation (`CreateEndpoint`, `CreateUdpDynMux`, `CreateFilters`), NAT configuration, and direction-aware packet selection (`SelectOutput` / `SelectInput`). `VpnClient` is a platform-agnostic multi-channel client engine that owns `ConnectionTracker` and a `std::unique_ptr<RoutingMode>`, managing UDP tunnel sessions (`VpnClientSession`) and pipelines.
 
 *   `VpnClient` persists registered `VpnClientSession` instances (`AddEndpoint` / `RemoveEndpoint`) across `Start(...)` / `Stop()` cycles, allowing endpoints to be added before `Start(...)`.
-*   `VpnClient::Start(encryptionKey)` creates the per-run TUN/WinDivert `Endpoint`, `UdpDynMux`, and `Filter` list via `RoutingMode`, starts the data plane pipelines, and emits `DataPlaneCallbacks::OnVpnStateChanged(...)`.
-*   `VpnClient` implements `VpnSplitRule::Callback` to register the tunnel's `UdpDynMux` local UDP port (`GetLocalPort()`) with `VpnSplitRule` on `Start(...)` (resolving tunnel transport packets to `PolicyRule::ByPassRoute{}`) and unregisters it on `Stop()`.
+*   `VpnClient::Start(routingMode, encryptionKey, vpnSplitRule)` creates the per-run TUN/WinDivert `Endpoint`, `UdpDynMux`, and `Filter` list via `RoutingMode`, starts the data plane pipelines, and emits `DataPlaneCallbacks::OnVpnStateChanged(...)`.
+*   `VpnClient` implements `VpnSplitRule::Callback` to register the tunnel's `UdpDynMux` local UDP port (`GetLocalPort()`) with the per-run `vpnSplitRule` passed to `Start(...)` (resolving tunnel transport packets to `PolicyRule::ByPassRoute{}`) and unregisters and releases it on `Stop()`.
 *   Integrates with `ConnectionTracker` to trace incoming/outgoing packets, exposes `GetConnections()` across platforms, and supports runtime TUN migration (`MigrateTun`).
 
 ---

@@ -7,7 +7,6 @@
 #include <system_error>
 #include <thread>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include <boost/asio.hpp>
@@ -233,7 +232,7 @@ auto PlatformImpl::StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code
       promise.set_value(err);
       co_return;
     }
-    context.Client = std::make_unique<gh::VpnClient>(_IoContext.get_executor(), callbacks, context.VpnSplitRule);
+    context.Client = std::make_unique<gh::VpnClient>(_IoContext.get_executor(), callbacks);
     promise.set_value(ErrorCode{});
     co_return;
   });
@@ -275,7 +274,7 @@ auto PlatformImpl::StartVpnWinDivert(std::span<IpAddress> addresses, std::span<u
             .Callbacks = dnsCallbacks,
             .PolicyEngine = *context.PolicyEngine,
         });
-    auto err = co_await context.Client->Start(std::move(routingMode), std::move(key));
+    auto err = co_await context.Client->Start(std::move(routingMode), std::move(key), context.VpnSplitRule);
     promise.set_value(err);
     co_return;
   });

@@ -1393,11 +1393,11 @@ TEST(VpnClientTest, LifecycleCallbacksSplitRuleAndGetConnections) {
     auto splitRule = std::make_shared<VpnSplitRule>();
     MockDataPlaneCallbacks callbacks;
 
-    auto client = std::make_shared<VpnClient>(io.get_executor(), callbacks, splitRule);
+    auto client = std::make_shared<VpnClient>(io.get_executor(), callbacks);
 
     // 1. Start without an endpoint fails and emits Starting -> Failed
     auto failMode = std::make_unique<RoutingModeForTests>();
-    auto failErr = co_await client->Start(std::move(failMode));
+    auto failErr = co_await client->Start(std::move(failMode), {}, splitRule);
     EXPECT_TRUE(failErr);
     EXPECT_EQ(callbacks.VpnEvents.size(), 2U);
     if (callbacks.VpnEvents.size() == 2U) {
@@ -1414,7 +1414,7 @@ TEST(VpnClientTest, LifecycleCallbacksSplitRuleAndGetConnections) {
     mode->PushEndpoint(mockTun);
     mode->PushUdpDynMux(udpServer);
 
-    EXPECT_FALSE(co_await client->Start(std::move(mode)));
+    EXPECT_FALSE(co_await client->Start(std::move(mode), {}, splitRule));
     EXPECT_EQ(callbacks.VpnEvents.size(), 2U);
     if (callbacks.VpnEvents.size() == 2U) {
       EXPECT_EQ(callbacks.VpnEvents[0].State, Interface::TunnelState::Starting);
