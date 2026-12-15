@@ -17,7 +17,6 @@
 #include "EndpointWinDivert.hpp"
 #include "ErrorCode.hpp"
 #include "InterfaceCommonTypes.hpp"
-#include "PolicyEngine.hpp"
 #include "RoutingMode.hpp"
 #include "VpnSplitRule.hpp"
 #include "WindowsLocalAddressMonitor.hpp"
@@ -30,7 +29,7 @@ public:
     boost::asio::any_io_executor Executor;
     Interface::DnsForwarderConfiguration Config;
     Interface::DnsForwarderCallbacks& Callbacks;
-    policy::PolicyEngine& PolicyEngine;
+    std::weak_ptr<VpnSplitRule> DnsCacheSplitRule;
   };
 
   RoutingModeWinDivert(VpnPolicyResolverCallback& policyResolver, std::weak_ptr<VpnSplitRule> vpnSplitRule,
@@ -65,16 +64,12 @@ private:
     std::vector<boost::asio::ip::address_v6> Ip6Addresses;
   };
 
-  static void TryFlushWindowsDnsCache();
-  void TryBindDnsCacheProcessPolicy();
-
   VpnPolicyResolverCallback& _PolicyResolver;
   std::weak_ptr<VpnSplitRule> _VpnSplitRule;
   WindowsLocalAddressMonitor& _WindowsLocalAddressMonitor;
   std::optional<std::reference_wrapper<ConnectionTracker>> _ConnectionTracker;
   NatContext _NatContext;
   std::optional<DnsForwarderOptions> _DnsOptions;
-  std::shared_ptr<VpnSplitRule> _DnsCacheSplitRule;
   std::shared_ptr<dns::DnsForwarder> _DnsForwarder;
 };
 

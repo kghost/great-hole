@@ -9,6 +9,7 @@ foreach(suffix "" "-asan")
   set(target "great-hole-windows-network${suffix}")
 
   set(net_sources
+    DnsCacheServiceMonitor.cpp
     InterfaceMonitor.cpp
   )
 
@@ -20,6 +21,7 @@ foreach(suffix "" "-asan")
     great-hole-interface${suffix}
     great-hole-core${suffix}
     great-hole-windows-utils${suffix}
+    advapi32
     iphlpapi
     ws2_32
   )

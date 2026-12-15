@@ -1,7 +1,7 @@
 add_subdirectory(utils)
 add_subdirectory(flow)
-add_subdirectory(policy)
 add_subdirectory(network)
+add_subdirectory(policy)
 
 foreach(suffix "" "-asan")
   if(suffix STREQUAL "-asan" AND SKIP_ASAN)

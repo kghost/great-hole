@@ -85,6 +85,7 @@ public:
 private:
   struct PlatformContext {
     std::shared_ptr<gh::VpnSplitRule> VpnSplitRule;
+    std::shared_ptr<gh::VpnSplitRule> DnsCacheSplitRule;
     std::shared_ptr<gh::policy::PolicyEngine> PolicyEngine;
     std::shared_ptr<gh::windows::network::InterfaceMonitor> InterfaceMonitor;
     std::unique_ptr<gh::VpnClient> Client;
@@ -183,6 +184,7 @@ auto PlatformImpl::StopEngineContext(PlatformContext& context) -> Omni::Fiber::C
     context.PolicyEngine.reset();
   }
   context.VpnSplitRule.reset();
+  context.DnsCacheSplitRule.reset();
 
   if (hadWinDivertUsers) {
     TryUnloadWinDivertDriver();
@@ -205,17 +207,21 @@ auto PlatformImpl::StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code
   auto future = promise.get_future();
   _TaskQueue.Push([this, &promise, &callbacks](auto& context) -> Omni::Fiber::Coroutine<void> {
     assert(!context.VpnSplitRule);
+    assert(!context.DnsCacheSplitRule);
     assert(!context.PolicyEngine);
     assert(!context.InterfaceMonitor);
     assert(!context.Client);
     context.VpnSplitRule = std::make_shared<gh::VpnSplitRule>();
-    context.PolicyEngine = std::make_shared<gh::policy::PolicyEngine>(_IoContext.get_executor(), context.VpnSplitRule);
+    context.DnsCacheSplitRule = std::make_shared<gh::VpnSplitRule>();
+    context.PolicyEngine = std::make_shared<gh::policy::PolicyEngine>(_IoContext.get_executor(), context.VpnSplitRule,
+                                                                      context.DnsCacheSplitRule);
     context.InterfaceMonitor = std::make_shared<gh::windows::network::InterfaceMonitor>(_IoContext.get_executor());
     auto err = co_await context.PolicyEngine->Start();
     if (err) {
       context.PolicyEngine.reset();
       context.InterfaceMonitor.reset();
       context.VpnSplitRule.reset();
+      context.DnsCacheSplitRule.reset();
       promise.set_value(err);
       co_return;
     }
@@ -225,6 +231,7 @@ auto PlatformImpl::StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code
       context.PolicyEngine.reset();
       context.InterfaceMonitor.reset();
       context.VpnSplitRule.reset();
+      context.DnsCacheSplitRule.reset();
       TryUnloadWinDivertDriver();
       promise.set_value(err);
       co_return;
@@ -269,7 +276,7 @@ auto PlatformImpl::StartVpnWinDivert(std::span<IpAddress> addresses, std::span<u
             .Executor = _IoContext.get_executor(),
             .Config = std::move(dnsConfig),
             .Callbacks = dnsCallbacks,
-            .PolicyEngine = *context.PolicyEngine,
+            .DnsCacheSplitRule = context.DnsCacheSplitRule,
         });
     auto err = co_await context.Client->Start(std::move(routingMode), std::move(key), context.VpnSplitRule);
     promise.set_value(err);

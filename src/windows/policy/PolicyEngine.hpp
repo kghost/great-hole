@@ -1,11 +1,15 @@
 #pragma once
 
-#include <boost/asio.hpp>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <string>
 
+#include <boost/asio.hpp>
+
+#include "DnsCacheServiceMonitor.hpp"
 #include "InterfaceWin32.hpp"
+#include "Logger.hpp"
 #include "PolicyRegistry.hpp"
 #include "PolicySelector.hpp"
 #include "ServiceBase.hpp"
@@ -16,7 +20,8 @@ namespace gh::policy {
 
 class PolicyEngine : public ServiceBase {
 public:
-  explicit PolicyEngine(boost::asio::any_io_executor executor, std::weak_ptr<VpnSplitRule> vpnSplitRule);
+  explicit PolicyEngine(boost::asio::any_io_executor executor, std::weak_ptr<VpnSplitRule> vpnSplitRule,
+                        std::weak_ptr<VpnSplitRule> dnsCacheSplitRule = {});
   ~PolicyEngine() override;
 
   PolicyEngine(const PolicyEngine&) = delete;
@@ -42,10 +47,14 @@ protected:
   auto DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> override;
 
 private:
+  auto UpdateDnsCachePid(std::optional<Interface::ProcessId> pid) -> Omni::Fiber::Coroutine<void>;
+
   boost::asio::any_io_executor _Executor;
   PolicyRegistry _Registry;
   PolicySelector _Selector;
   std::shared_ptr<gh::WinDivertFlowSniffer> _Sniffer;
+  std::shared_ptr<gh::windows::network::DnsCacheServiceMonitor> _DnsCacheMonitor;
+  gh::base::ComponentLogger _Logger{boost::log::keywords::channel = "PolicyEngine"};
 };
 
 } // namespace gh::policy

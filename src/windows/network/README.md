@@ -73,23 +73,27 @@ co_await monitor->Stop();
 
 ---
 
-### `DnsCacheMonitor` Service
+### `DnsCacheServiceMonitor` Service
 
-`DnsCacheMonitor` inherits from `gh::ServiceBase` and monitors a Windows service (default: `L"Dnscache"`) via Service Control Manager notifications (`NotifyServiceStatusChangeW`), invoking a callback on the Boost.Asio / OmniFiber executor thread whenever the service's running process ID changes.
+`DnsCacheServiceMonitor` inherits from `gh::ServiceBase` and monitors a Windows service (default: `L"Dnscache"`) via Service Control Manager notifications (`NotifyServiceStatusChangeW`), invoking a callback on the Boost.Asio / OmniFiber executor thread whenever the service's running process ID changes.
 
 ```cpp
-#include "DnsCacheMonitor.hpp"
+#include "DnsCacheServiceMonitor.hpp"
 
-auto monitor = std::make_shared<gh::windows::network::DnsCacheMonitor>(
+auto monitor = std::make_shared<gh::windows::network::DnsCacheServiceMonitor>(
     ioContext.get_executor(),
-    [](std::optional<gh::Interface::ProcessId> pid) -> void {
+    [](std::optional<gh::Interface::ProcessId> pid) -> Omni::Fiber::Coroutine<void> {
       // Called on the executor thread whenever the service PID changes (or becomes std::nullopt on stop)
+      co_return;
     });
 
 // Start monitoring (queries initial PID synchronously in DoStart)
 auto err = co_await monitor->Start();
 auto initialPid = monitor->GetProcessId();
 auto state = monitor->GetServiceState();
+
+// Flush the Windows Dnscache resolver cache off the event loop via gh::RunBlocking (logs a warning on failure)
+co_await gh::windows::network::DnsCacheServiceMonitor::TryFlushWindowsDnsCache(ioContext.get_executor());
 
 // Stop monitoring and join the SCM notification thread
 co_await monitor->Stop();

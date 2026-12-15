@@ -38,7 +38,8 @@ struct ProcessNode {
 class ProcessTreeTracker : public ServiceBase {
 public:
   explicit ProcessTreeTracker(boost::asio::any_io_executor executor, const PolicyRegistry& registry,
-                              std::weak_ptr<VpnSplitRule> vpnSplitRule);
+                              std::weak_ptr<VpnSplitRule> vpnSplitRule,
+                              std::weak_ptr<VpnSplitRule> dnsCacheSplitRule = {});
   ~ProcessTreeTracker() override = default;
 
   ProcessTreeTracker(const ProcessTreeTracker&) = delete;
@@ -54,6 +55,7 @@ public:
 
   auto RegisterProcessPolicy(Interface::ProcessSequence process, const PolicyRule& rule)
       -> std::expected<void, std::string>;
+  void SetDnsCacheProcess(std::optional<Interface::ProcessSequence> process);
   auto LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
                         const PolicyRule& policy) -> std::expected<Interface::ProcessSequence, std::string>;
   void ApplyPathRule(const std::string& imagePath, const PolicyRule& rule);
@@ -83,7 +85,9 @@ private:
   Omni::Fiber::ExternalQueue<Task> _TaskQueue;
   const PolicyRegistry& _Registry;
   std::weak_ptr<VpnSplitRule> _VpnSplitRule;
+  std::weak_ptr<VpnSplitRule> _DnsCacheSplitRule;
   Interface::ProcessSequence _CurrentProcess;
+  std::optional<Interface::ProcessSequence> _DnsCacheProcess;
 
   std::map<Interface::ProcessSequence, ProcessNode> _ProcessMap;
   std::map<Interface::ProcessId, std::reference_wrapper<ProcessNode>> _ProcessIdMap;

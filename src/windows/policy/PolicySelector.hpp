@@ -14,7 +14,8 @@ namespace gh::policy {
 class PolicySelector : public VpnPolicyResolverCallback {
 public:
   explicit PolicySelector(boost::asio::any_io_executor& executor, const PolicyRegistry& registry,
-                          std::weak_ptr<VpnSplitRule> vpnSplitRule);
+                          std::weak_ptr<VpnSplitRule> vpnSplitRule,
+                          std::weak_ptr<VpnSplitRule> dnsCacheSplitRule = {});
   ~PolicySelector() override = default;
 
   PolicySelector(const PolicySelector&) = delete;

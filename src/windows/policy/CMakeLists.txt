@@ -29,6 +29,7 @@ foreach(suffix "" "-asan")
     great-hole-application${suffix}
     great-hole-windows-utils${suffix}
     great-hole-windows-flow${suffix}
+    great-hole-windows-network${suffix}
   )
 
   if(suffix STREQUAL "-asan")

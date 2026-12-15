@@ -59,19 +59,21 @@ The `InterfaceMonitor` module provides non-blocking, event-driven network interf
 
 ---
 
-## 4. Windows `Dnscache` Service Monitor (`DnsCacheMonitor`)
+## 4. Windows `Dnscache` Service Monitor (`DnsCacheServiceMonitor`)
 
-`DnsCacheMonitor` (`DnsCacheMonitor.hpp` / `DnsCacheMonitor.cpp`) monitors a Windows service (default `L"Dnscache"`) for PID changes without blocking the Boost.Asio / OmniFiber event loop.
+`DnsCacheServiceMonitor` (`DnsCacheServiceMonitor.hpp` / `DnsCacheServiceMonitor.cpp`) monitors a Windows service (default `L"Dnscache"`) for PID changes without blocking the Boost.Asio / OmniFiber event loop.
 
 ### 4.1 SCM Notification Architecture
 
 - `NotifyServiceStatusChangeW` delivers status notifications as user-mode APCs to the thread that registered the notification during an alertable wait (`WaitForSingleObjectEx(..., TRUE)`).
-- Because Boost.Asio's IOCP loop does not perform alertable waits, `DnsCacheMonitor` owns a dedicated background thread (`_MonitorThread`) that loops on `NotifyServiceStatusChangeW` + `WaitForSingleObjectEx(_StopEvent, INFINITE, TRUE)`.
+- Because Boost.Asio's IOCP loop does not perform alertable waits, `DnsCacheServiceMonitor` owns a dedicated background thread (`_MonitorThread`) that loops on `NotifyServiceStatusChangeW` + `WaitForSingleObjectEx(_StopEvent, INFINITE, TRUE)`.
 - In `DoStart()`, the monitor creates a manual-reset `_StopEvent`, opens SCM (`SC_MANAGER_CONNECT`) and the target service (`SERVICE_QUERY_STATUS`), queries the initial status/PID synchronously via `QueryServiceStatusEx(..., SC_STATUS_PROCESS_INFO, ...)`, and transfers ownership of the SCM/service handles to `_MonitorThread`.
 - When the APC fires (`WAIT_IO_COMPLETION`), `_MonitorThread` pushes a `ServiceStatusEvent{State, ProcessId}` into `Omni::Fiber::ExternalQueue<ServiceStatusEvent>`.
-- `DoWork()` selects on `_Stop.GetFiberCancelEvent()` and `_TaskQueue`. On each event, `HandleStatusEvent()` updates `_CurrentState` and deduplicates against `_CurrentPid`; only when `event.ProcessId != _CurrentPid` does it update `_CurrentPid` and invoke `_OnPidChanged(_CurrentPid)` on the fiber thread.
+- `DoWork()` selects on `_Stop.GetFiberCancelEvent()` and `_TaskQueue`. On each event, `co_await HandleStatusEvent(event)` updates `_CurrentState` and deduplicates against `_CurrentPid`; only when `event.ProcessId != _CurrentPid` does it update `_CurrentPid` and `co_await _OnPidChanged(_CurrentPid)` on the fiber thread.
+- `TryFlushWindowsDnsCache(executor)` is a coroutine that offloads `FlushWindowsDnsCache()` (`LoadLibraryW` + `DnsFlushResolverCache` RPC) onto a background thread via `gh::RunBlocking`, preventing `Dnscache` RPC stalls from blocking the Boost.Asio event loop.
 
-### 4.2 Shutdown & Resilience
+### 4.2 Shutdown, Resilience & Known Trade-Offs
 
-- **Safe Shutdown**: `DoGracefulStop()` (and `~DnsCacheMonitor()` as a fallback) signals `_StopEvent` and joins `_MonitorThread`. Inside `MonitorThreadProc`, `ApcContext` and `SERVICE_NOTIFYW` are declared before the RAII `AutoServiceHandle` objects so `CloseServiceHandle` cancels any pending SCM notification before the notify buffer leaves scope.
+- **Safe Shutdown**: `DoGracefulStop()` (and `~DnsCacheServiceMonitor()` as a fallback) signals `_StopEvent` and joins `_MonitorThread`. Inside `MonitorThreadProc`, `ApcContext` and `SERVICE_NOTIFYW` are declared before the RAII `AutoServiceHandle` objects so `CloseServiceHandle` cancels any pending SCM notification before the notify buffer leaves scope.
 - **Lag & Transient Error Recovery**: If `NotifyServiceStatusChangeW` returns `ERROR_SERVICE_NOTIFY_CLIENT_LAGGING`, the worker closes and reopens both SCM and service handles, pushes a fresh `QueryServiceStatusEx` snapshot, and resumes notifications. Other transient failures trigger an interruptible 1 s backoff wait on `_StopEvent` before reopening.
+- **First-Packet Race After `Dnscache` Restart**: Because `NotifyServiceStatusChangeW` delivers notifications asynchronously (SCM APC → `_MonitorThread` → `_TaskQueue` → Boost.Asio fiber thread), there is a narrow theoretical race window if a restarted `Dnscache` process emits its very first DNS packet *before* the SCM `SERVICE_START_PENDING` / `SERVICE_RUNNING` notification is processed on the Asio thread. In that window, `ProcessTreeTracker` has not yet bound `_DnsCacheProcess`, so that first flow defaults to `PolicyRule::ByPassRoute{}`. In practice, SCM emits `SERVICE_START_PENDING` with the new `dwProcessId` before `Dnscache` finishes initializing its resolver, and `PolicyEngine::UpdateDnsCachePid()` calls `DnsCacheServiceMonitor::TryFlushWindowsDnsCache()` immediately after binding the new `ProcessSequence` so any response cached during that window is evicted. This trade-off is accepted to keep the packet hot path (`ProcessTreeTracker::GetAction`) completely free of synchronous SCM RPCs.

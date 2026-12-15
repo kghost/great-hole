@@ -80,9 +80,10 @@ void StopOrphanedSessions(gh::base::ComponentLogger& logger) {
 } // namespace
 
 ProcessTreeTracker::ProcessTreeTracker(boost::asio::any_io_executor executor, const PolicyRegistry& registry,
-                                       std::weak_ptr<VpnSplitRule> vpnSplitRule)
+                                       std::weak_ptr<VpnSplitRule> vpnSplitRule,
+                                       std::weak_ptr<VpnSplitRule> dnsCacheSplitRule)
     : _Executor(std::move(executor)), _TaskQueue(_Executor), _Registry(registry),
-      _VpnSplitRule(std::move(vpnSplitRule)) {
+      _VpnSplitRule(std::move(vpnSplitRule)), _DnsCacheSplitRule(std::move(dnsCacheSplitRule)) {
   WithProcessHandle(GetCurrentProcessId(), [this](std::optional<HANDLE> handle) -> Nothing {
     assert(handle.has_value());
     auto seq = GetProcessSequence(handle.value());
@@ -175,7 +176,8 @@ void ProcessTreeTracker::ApplyPolicyToDescendantsLocked(const std::set<Interface
       BOOST_LOG_SEV(_Logger, boost::log::trivial::info)
           << "child[" << child << ":" << childIt->second.ExecutablePath.value_or("") << "] Applying policy "
           << PolicyRuleToString(rule);
-      if (childIt->second.ProcessSequence != _CurrentProcess) {
+      if (childIt->second.ProcessSequence != _CurrentProcess &&
+          (!_DnsCacheProcess.has_value() || childIt->second.ProcessSequence != *_DnsCacheProcess)) {
         childIt->second.Policy = rule;
         ApplyPolicyToDescendantsLocked(childIt->second.Children, rule);
       }
@@ -185,6 +187,12 @@ void ProcessTreeTracker::ApplyPolicyToDescendantsLocked(const std::set<Interface
 
 void ProcessTreeTracker::EvaluatePolicyLocked(ProcessNode& node) {
   if (node.ProcessSequence == _CurrentProcess) {
+    return;
+  }
+
+  if (_DnsCacheProcess.has_value() && node.ProcessSequence == *_DnsCacheProcess && !_DnsCacheSplitRule.expired()) {
+    node.Policy = PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = _DnsCacheSplitRule},
+                             .Scope = PolicyScope::SingleProcess};
     return;
   }
 
@@ -223,6 +231,10 @@ auto ProcessTreeTracker::RegisterProcessPolicy(Interface::ProcessSequence proces
       (!std::holds_alternative<PolicyRule::VpnSplitRoute>(rule.Action) || rule.Scope != PolicyScope::ProcessSubtree)) {
     return std::unexpected("Cannot register policy for VPN process");
   }
+  if (_DnsCacheProcess.has_value() && process == *_DnsCacheProcess &&
+      (!std::holds_alternative<PolicyRule::VpnSplitRoute>(rule.Action) || rule.Scope != PolicyScope::SingleProcess)) {
+    return std::unexpected("Cannot register policy for Dnscache process");
+  }
 
   auto iterator = _ProcessMap.find(process);
   if (iterator == _ProcessMap.end()) {
@@ -237,6 +249,37 @@ auto ProcessTreeTracker::RegisterProcessPolicy(Interface::ProcessSequence proces
     ApplyPolicyToDescendantsLocked(iterator->second.Children, rule);
   }
   return {};
+}
+
+void ProcessTreeTracker::SetDnsCacheProcess(std::optional<Interface::ProcessSequence> process) {
+  if (_DnsCacheProcess == process) {
+    return;
+  }
+
+  auto previousProcess = _DnsCacheProcess;
+  _DnsCacheProcess = process;
+
+  if (previousProcess.has_value()) {
+    auto prevIt = _ProcessMap.find(*previousProcess);
+    if (prevIt != _ProcessMap.end()) {
+      prevIt->second.Policy.reset();
+      EvaluatePolicyLocked(prevIt->second);
+    }
+  }
+
+  if (_DnsCacheProcess.has_value() && !_DnsCacheSplitRule.expired()) {
+    auto it = _ProcessMap.find(*_DnsCacheProcess);
+    if (it != _ProcessMap.end()) {
+      PolicyRule rule{
+          .Action = PolicyRule::VpnSplitRoute{.Rules = _DnsCacheSplitRule},
+          .Scope = PolicyScope::SingleProcess,
+      };
+      BOOST_LOG_SEV(_Logger, boost::log::trivial::info)
+          << "Seq[" << *_DnsCacheProcess << ":PID " << it->second.ProcessId << ":"
+          << it->second.ExecutablePath.value_or("") << "] Bind Dnscache policy " << PolicyRuleToString(rule);
+      it->second.Policy = rule;
+    }
+  }
 }
 
 void ProcessTreeTracker::ApplyPathRule(const std::string& imagePath, const PolicyRule& rule) {
