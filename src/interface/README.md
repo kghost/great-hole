@@ -74,7 +74,7 @@ namespace gh::Interface {
 
 ## 4. Windows Platform Extension (`PlatformInterfaceWin32`)
 
-On `_WIN32`, `PlatformInterface` inherits from `PlatformInterfaceWin32`, adding WinDivert VPN startup with integrated DNS forwarding, process-aware routing policy control, runtime introspection, and per-adapter DNS override APIs.
+On `_WIN32`, `PlatformInterface` inherits from `PlatformInterfaceWin32`, adding WinDivert VPN startup with integrated DNS forwarding, process-aware routing policy control, and runtime introspection APIs.
 
 ### WinDivert VPN & DNS Forwarder
 
@@ -98,12 +98,10 @@ Unmatched flows and processes always fall back to `PolicyRule::ByPassRoute`.
 - **`GetFlows() -> std::vector<FlowInfo>`**: Returns currently tracked socket-to-PID flow mappings.
 - **`GetConnections() -> std::vector<TrackedConnectionInfo>`**: Returns active tracked connections and their policy marks. Each `TrackedConnectionInfo` contains only `FlowConnection Connection` (`Protocol`, `LocalAddress`, `RemoteAddress`, `LocalPort`, `RemotePort` of the original outbound connection) and `std::string Mark`; it does not include NAT/SNAT translation details.
 - **`GetProcessTree() -> std::vector<ProcessInfo>`**: Returns the tracked process tree with parent relationships and attached policies.
-- **`GetInterfaces(bool refresh) -> std::vector<InterfaceInfo>`**: Returns Windows network adapter information (LUID, index, name, IPv4/IPv6 addresses, MTU, metric, and current/original DNS servers). Pass `refresh = true` to force a live OS query.
+- **`GetInterfaces(bool refresh) -> std::vector<InterfaceInfo>`**: Returns Windows network adapter information (LUID, index, name, IPv4/IPv6 addresses, MTU, metric, and configured DNS servers). Pass `refresh = true` to force a live OS query.
 
-### Adapter DNS Overrides & Component Logging
+### Component Logging
 
-- **`OverrideDnsServers(InterfaceLuid interfaceLuid, const std::vector<IpAddress>& dnsServers) -> std::expected<void, std::string>`**: Overrides DNS servers on the network adapter identified by its 64-bit `InterfaceLuid`, preserving original settings for restoration.
-- **`RestoreDnsServers(InterfaceLuid interfaceLuid) -> std::expected<void, std::string>`**: Restores previously overridden DNS servers on the specified adapter. Any remaining overrides with preserved original settings are also automatically restored when `StopEngine()` runs or when the `PlatformInterface` instance is destroyed.
 - **`SetProcessTreeTrackerLogLevel(LogLevel level)`** / **`SetFlowTrackerLogLevel(LogLevel level)`** / **`SetPolicySelectorLogLevel(LogLevel level)`**: Sets fine-grained log levels for individual Windows policy engine components.
 
 ---

@@ -52,7 +52,7 @@ class PlatformInterface
 { ... };
 ```
 
-- Keeps cross-platform engine/VPN/DNS methods cleanly separated from Windows-specific policy, ETW process-tree, WinDivert flow, and IP Helper DNS-override APIs.
+- Keeps cross-platform engine/VPN/DNS methods cleanly separated from Windows-specific policy, ETW process-tree, WinDivert flow, and IP Helper interface inspection APIs.
 - Allows non-Windows builds (Linux, Android) to compile `PlatformInterface` without seeing Windows-specific types like `InterfaceLuid` or `ProcessSequence`.
 - Both `PlatformInterface` and `PlatformInterfaceWin32` delete copy and move operations and declare `virtual ~...() = default` to enforce polymorphic heap ownership via `std::shared_ptr<PlatformInterface>`.
 
@@ -80,7 +80,7 @@ Using `std::weak_ptr` instead of raw pointers or `std::shared_ptr` ensures:
 ### Error Reporting Split
 
 - Cross-platform and data-plane lifecycle methods (`StartEngine`, `StopEngine`, `StartVpnWinDivert`, `StartVpnWithFd`, `MigrateTun`, `StopVpn`) return `std::error_code` to integrate directly with `src/base/ErrorCode` and Boost.Asio / `std::errc` error categories.
-- Windows-specific policy and DNS-override methods (`AddProcessPolicy`, `LaunchWithPolicy`, `OverrideDnsServers`, `RestoreDnsServers`) return `std::expected<T, std::string>` so platform-specific Win32 / ETW / IP Helper diagnostics can be surfaced as human-readable messages.
+- Windows-specific policy and diagnostic/service methods (`AddProcessPolicy`, `LaunchWithPolicy`, `GetWfpCallouts`, `QueryService`, `StopService`) return `std::expected<T, std::string>` so platform-specific Win32 / ETW / WFP diagnostics can be surfaced as human-readable messages.
 
 ### DLL Boundary (`GREAT_HOLE_INTERFACE_API`)
 

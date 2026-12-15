@@ -45,13 +45,6 @@ void PrintInterfaces(const std::map<gh::Interface::InterfaceLuid, gh::Interface:
           std::cout << "    DNS (IsDhcp=" << (info.V4Info->DnsServers.IsDhcp ? "Yes" : "No")
                     << "): " << FormatIpAddress(dns) << "\n";
         }
-        if (info.V4Info->OriginalDnsServers.has_value()) {
-          std::cout << "    Original DNS (IsDhcp=" << (info.V4Info->OriginalDnsServers->IsDhcp ? "Yes" : "No")
-                    << "):\n";
-          for (const auto& dns : info.V4Info->OriginalDnsServers->Servers) {
-            std::cout << "      " << FormatIpAddress(dns) << "\n";
-          }
-        }
       }
       if (info.V6Info) {
         std::cout << "  IPv6: MTU=" << info.V6Info->Common.NlMtu << ", Metric=" << info.V6Info->Common.Metric
@@ -64,13 +57,6 @@ void PrintInterfaces(const std::map<gh::Interface::InterfaceLuid, gh::Interface:
         for (const auto& dns : info.V6Info->DnsServers.Servers) {
           std::cout << "    DNS (IsDhcp=" << (info.V6Info->DnsServers.IsDhcp ? "Yes" : "No")
                     << "): " << FormatIpAddress(dns) << "\n";
-        }
-        if (info.V6Info->OriginalDnsServers.has_value()) {
-          std::cout << "    Original DNS (IsDhcp=" << (info.V6Info->OriginalDnsServers->IsDhcp ? "Yes" : "No")
-                    << "):\n";
-          for (const auto& dns : info.V6Info->OriginalDnsServers->Servers) {
-            std::cout << "      " << FormatIpAddress(dns) << "\n";
-          }
         }
       }
     }

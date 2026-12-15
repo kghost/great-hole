@@ -1,7 +1,6 @@
 #include "InterfaceMonitor.hpp"
 
 #include <bit>
-#include <expected>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -40,24 +39,6 @@ auto GetInterfaceAlias(const NET_LUID& luid) -> std::optional<std::string> {
 
 InterfaceMonitor::InterfaceMonitor(boost::asio::any_io_executor executor) : _TaskQueue(std::move(executor)) {}
 
-InterfaceMonitor::~InterfaceMonitor() {
-  std::vector<Interface::InterfaceLuid> luidsToRestore;
-  for (const auto& [luid, info] : _Interfaces) {
-    bool hasOriginal = (info.V4Info.has_value() && info.V4Info->OriginalDnsServers.has_value()) ||
-                       (info.V6Info.has_value() && info.V6Info->OriginalDnsServers.has_value());
-    if (hasOriginal) {
-      luidsToRestore.push_back(luid);
-    }
-  }
-  for (auto luid : luidsToRestore) {
-    auto result = RestoreDnsServers(luid);
-    if (!result.has_value()) {
-      BOOST_LOG_SEV(_Logger, boost::log::trivial::warning)
-          << "Failed to restore DNS servers for interface LUID " << luid << " in destructor: " << result.error();
-    }
-  }
-}
-
 auto InterfaceMonitor::GetAddressInfo(const Address& address) const -> std::optional<IpAddressInfo> {
   auto iterator = _Addresses.find(address);
   if (iterator != _Addresses.end()) {
@@ -76,21 +57,7 @@ auto InterfaceMonitor::GetInterfaces(bool refresh)
 }
 
 void InterfaceMonitor::Refresh() {
-  auto newInterfaces = QueryIpInterfaces();
-
-  for (auto& [key, newInfo] : newInterfaces) {
-    auto oldIt = _Interfaces.find(key);
-    if (oldIt != _Interfaces.end()) {
-      if (newInfo.V4Info.has_value() && oldIt->second.V4Info.has_value()) {
-        newInfo.V4Info->OriginalDnsServers = oldIt->second.V4Info->OriginalDnsServers;
-      }
-      if (newInfo.V6Info.has_value() && oldIt->second.V6Info.has_value()) {
-        newInfo.V6Info->OriginalDnsServers = oldIt->second.V6Info->OriginalDnsServers;
-      }
-    }
-  }
-
-  _Interfaces = std::move(newInterfaces);
+  _Interfaces = QueryIpInterfaces();
   _Addresses = QueryAddresses();
 }
 
@@ -666,207 +633,6 @@ void WINAPI InterfaceMonitor::OnIpInterfaceChangedCallback(PVOID context, PMIB_I
     return;
   }
   self->_TaskQueue.Push(InterfaceChangeEvent{.NotificationType = notificationType, .Row = *row});
-}
-
-auto InterfaceMonitor::OverrideDnsServers(Interface::InterfaceLuid interfaceLuid,
-                                          const std::vector<Interface::IpAddress>& dnsServers)
-    -> std::expected<void, std::string> {
-  if (dnsServers.empty()) {
-    return std::unexpected("No DNS servers provided to override for interface LUID " + std::to_string(interfaceLuid));
-  }
-
-  auto iterator = _Interfaces.find(interfaceLuid);
-  if (iterator == _Interfaces.end()) {
-    NET_LUID luid{};
-    luid.Value = interfaceLuid;
-    NET_IFINDEX ifIndex = 0;
-    ConvertInterfaceLuidToIndex(&luid, &ifIndex);
-    iterator = _Interfaces
-                   .try_emplace(interfaceLuid, Interface::InterfaceInfo{.InterfaceIndex = ifIndex,
-                                                                        .InterfaceLuid = interfaceLuid,
-                                                                        .InterfaceName = GetInterfaceAlias(luid)})
-                   .first;
-  }
-
-  NET_LUID luid{};
-  luid.Value = interfaceLuid;
-  GUID guid{};
-  if (ConvertInterfaceLuidToGuid(&luid, &guid) != NO_ERROR) {
-    BOOST_LOG_SEV(_Logger, boost::log::trivial::warning)
-        << "Failed to convert LUID to GUID for interface LUID " << interfaceLuid;
-    return std::unexpected("Failed to convert LUID to GUID for interface LUID " + std::to_string(interfaceLuid));
-  }
-
-  std::vector<Interface::Ip4Address> v4Servers;
-  std::vector<Interface::Ip6Address> v6Servers;
-  for (const auto& addr : dnsServers) {
-    if (std::holds_alternative<Interface::Ip4Address>(addr)) {
-      v4Servers.push_back(std::get<Interface::Ip4Address>(addr));
-    } else if (std::holds_alternative<Interface::Ip6Address>(addr)) {
-      v6Servers.push_back(std::get<Interface::Ip6Address>(addr));
-    }
-  }
-
-  std::string errorMsg;
-
-  if (!v4Servers.empty()) {
-    auto& targetInfo = iterator->second.V4Info;
-    if (!targetInfo.has_value()) {
-      targetInfo.emplace();
-    }
-    if (!targetInfo->OriginalDnsServers.has_value()) {
-      targetInfo->OriginalDnsServers = targetInfo->DnsServers;
-    }
-
-    std::wstring dnsString;
-    for (size_t i = 0; i < v4Servers.size(); ++i) {
-      if (i > 0) {
-        dnsString += L",";
-      }
-      auto ipStr = boost::asio::ip::address_v4(v4Servers[i].Bytes).to_string();
-      dnsString += std::wstring(ipStr.begin(), ipStr.end());
-    }
-
-    DNS_INTERFACE_SETTINGS settings{};
-    settings.Version = DNS_INTERFACE_SETTINGS_VERSION1;
-    settings.Flags = DNS_SETTING_NAMESERVER;
-    settings.NameServer = dnsString.data();
-
-    DWORD status = SetInterfaceDnsSettings(guid, &settings);
-    if (status != NO_ERROR) {
-      BOOST_LOG_SEV(_Logger, boost::log::trivial::warning)
-          << "SetInterfaceDnsSettings failed for interface LUID " << interfaceLuid << " (IPv4) with error: " << status;
-      errorMsg += "SetInterfaceDnsSettings IPv4 failed for interface LUID " + std::to_string(interfaceLuid) +
-                  " with error: " + std::to_string(status) + "; ";
-    } else {
-      targetInfo->DnsServers.Servers = v4Servers;
-      targetInfo->DnsServers.IsDhcp = false;
-    }
-  }
-
-  if (!v6Servers.empty()) {
-    auto& targetInfo = iterator->second.V6Info;
-    if (!targetInfo.has_value()) {
-      targetInfo.emplace();
-    }
-    if (!targetInfo->OriginalDnsServers.has_value()) {
-      targetInfo->OriginalDnsServers = targetInfo->DnsServers;
-    }
-
-    std::wstring dnsString;
-    for (size_t i = 0; i < v6Servers.size(); ++i) {
-      if (i > 0) {
-        dnsString += L",";
-      }
-      auto ipStr = boost::asio::ip::address_v6(v6Servers[i].Bytes).to_string();
-      dnsString += std::wstring(ipStr.begin(), ipStr.end());
-    }
-
-    DNS_INTERFACE_SETTINGS settings{};
-    settings.Version = DNS_INTERFACE_SETTINGS_VERSION1;
-    settings.Flags = DNS_SETTING_NAMESERVER | DNS_SETTING_IPV6;
-    settings.NameServer = dnsString.data();
-
-    DWORD status = SetInterfaceDnsSettings(guid, &settings);
-    if (status != NO_ERROR) {
-      BOOST_LOG_SEV(_Logger, boost::log::trivial::warning)
-          << "SetInterfaceDnsSettings failed for interface LUID " << interfaceLuid << " (IPv6) with error: " << status;
-      errorMsg += "SetInterfaceDnsSettings IPv6 failed for interface LUID " + std::to_string(interfaceLuid) +
-                  " with error: " + std::to_string(status) + "; ";
-    } else {
-      targetInfo->DnsServers.Servers = v6Servers;
-      targetInfo->DnsServers.IsDhcp = false;
-    }
-  }
-
-  if (!errorMsg.empty()) {
-    return std::unexpected(errorMsg);
-  }
-  return {};
-}
-
-auto InterfaceMonitor::RestoreDnsServers(Interface::InterfaceLuid interfaceLuid) -> std::expected<void, std::string> {
-  auto iterator = _Interfaces.find(interfaceLuid);
-  if (iterator == _Interfaces.end()) {
-    return std::unexpected("Interface LUID " + std::to_string(interfaceLuid) + " not found");
-  }
-
-  bool hasOriginal = (iterator->second.V4Info.has_value() && iterator->second.V4Info->OriginalDnsServers.has_value()) ||
-                     (iterator->second.V6Info.has_value() && iterator->second.V6Info->OriginalDnsServers.has_value());
-  if (!hasOriginal) {
-    return std::unexpected("No original DNS servers saved for interface LUID " + std::to_string(interfaceLuid));
-  }
-
-  std::string errorMsg;
-  NET_LUID luid{};
-  luid.Value = interfaceLuid;
-  GUID guid{};
-  if (ConvertInterfaceLuidToGuid(&luid, &guid) != NO_ERROR) {
-    return std::unexpected("ConvertInterfaceLuidToGuid failed for interface LUID " + std::to_string(interfaceLuid));
-  }
-
-  if (iterator->second.V4Info.has_value() && iterator->second.V4Info->OriginalDnsServers.has_value()) {
-    auto originalDnsInfo = iterator->second.V4Info->OriginalDnsServers.value();
-
-    std::wstring dnsString;
-    if (!originalDnsInfo.IsDhcp) {
-      for (size_t i = 0; i < originalDnsInfo.Servers.size(); ++i) {
-        if (i > 0) {
-          dnsString += L",";
-        }
-        auto ipStr = boost::asio::ip::address_v4(originalDnsInfo.Servers[i].Bytes).to_string();
-        dnsString += std::wstring(ipStr.begin(), ipStr.end());
-      }
-    }
-
-    DNS_INTERFACE_SETTINGS settings{};
-    settings.Version = DNS_INTERFACE_SETTINGS_VERSION1;
-    settings.Flags = DNS_SETTING_NAMESERVER;
-    settings.NameServer = dnsString.data();
-
-    DWORD status = SetInterfaceDnsSettings(guid, &settings);
-    if (status != NO_ERROR) {
-      BOOST_LOG_SEV(_Logger, boost::log::trivial::warning)
-          << "SetInterfaceDnsSettings failed for interface LUID " << interfaceLuid << " (IPv4) with error: " << status;
-      errorMsg += "SetInterfaceDnsSettings IPv4 failed with error " + std::to_string(status) + "; ";
-    }
-
-    iterator->second.V4Info->OriginalDnsServers.reset();
-  }
-
-  if (iterator->second.V6Info.has_value() && iterator->second.V6Info->OriginalDnsServers.has_value()) {
-    auto originalDnsInfo = iterator->second.V6Info->OriginalDnsServers.value();
-
-    std::wstring dnsString;
-    if (!originalDnsInfo.IsDhcp) {
-      for (size_t i = 0; i < originalDnsInfo.Servers.size(); ++i) {
-        if (i > 0) {
-          dnsString += L",";
-        }
-        auto ipStr = boost::asio::ip::address_v6(originalDnsInfo.Servers[i].Bytes).to_string();
-        dnsString += std::wstring(ipStr.begin(), ipStr.end());
-      }
-    }
-
-    DNS_INTERFACE_SETTINGS settings{};
-    settings.Version = DNS_INTERFACE_SETTINGS_VERSION1;
-    settings.Flags = DNS_SETTING_NAMESERVER | DNS_SETTING_IPV6;
-    settings.NameServer = dnsString.data();
-
-    DWORD status = SetInterfaceDnsSettings(guid, &settings);
-    if (status != NO_ERROR) {
-      BOOST_LOG_SEV(_Logger, boost::log::trivial::warning)
-          << "SetInterfaceDnsSettings failed for interface LUID " << interfaceLuid << " (IPv6) with error: " << status;
-      errorMsg += "SetInterfaceDnsSettings IPv6 failed with error " + std::to_string(status) + "; ";
-    }
-
-    iterator->second.V6Info->OriginalDnsServers.reset();
-  }
-
-  if (!errorMsg.empty()) {
-    return std::unexpected(errorMsg);
-  }
-  return {};
 }
 
 } // namespace gh::windows::network

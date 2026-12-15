@@ -1,6 +1,5 @@
 #pragma once
 
-#include <expected>
 #include <map>
 #include <optional>
 #include <string>
@@ -32,7 +31,7 @@ public:
   template <Interface::AddressTypes AddressType> using IpInterfaceInfo = Interface::IpInterfaceInfo<AddressType>;
 
   explicit InterfaceMonitor(boost::asio::any_io_executor executor);
-  ~InterfaceMonitor() override;
+  ~InterfaceMonitor() override = default;
 
   InterfaceMonitor(const InterfaceMonitor&) = delete;
   auto operator=(const InterfaceMonitor&) -> InterfaceMonitor& = delete;
@@ -45,12 +44,8 @@ public:
   [[nodiscard]] auto GetInterfaces(bool refresh) -> const std::map<Interface::InterfaceLuid, Interface::InterfaceInfo>&;
   [[nodiscard]] auto GetAddressInfo(const Address& address) const -> std::optional<IpAddressInfo> override;
 
-  // Refreshes cached snapshots of IP interfaces and addresses while preserving OriginalDnsServers.
+  // Refreshes cached snapshots of IP interfaces and addresses.
   void Refresh();
-
-  auto OverrideDnsServers(Interface::InterfaceLuid interfaceLuid, const std::vector<Interface::IpAddress>& dnsServers)
-      -> std::expected<void, std::string>;
-  auto RestoreDnsServers(Interface::InterfaceLuid interfaceLuid) -> std::expected<void, std::string>;
 
 protected:
   auto DoStart() -> Omni::Fiber::Coroutine<ErrorCode> override;

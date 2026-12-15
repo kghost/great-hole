@@ -55,10 +55,6 @@ public:
   virtual auto GetProcessTree() -> std::vector<ProcessInfo> = 0;
   virtual auto GetInterfaces(bool refresh) -> std::vector<InterfaceInfo> = 0;
 
-  // DNS Interface Override (using 64-bit InterfaceLuid)
-  virtual auto OverrideDnsServers(InterfaceLuid interfaceLuid, const std::vector<IpAddress>& dnsServers) -> std::expected<void, std::string> = 0;
-  virtual auto RestoreDnsServers(InterfaceLuid interfaceLuid) -> std::expected<void, std::string> = 0;
-
   // Logging Interface
   virtual void SetLogLevel(LogLevel level) = 0;
   virtual void SetProcessTreeTrackerLogLevel(LogLevel level) = 0;

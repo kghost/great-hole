@@ -30,7 +30,6 @@ The module is housed in namespace `gh::windows::network`.
   - `IpInterfaceCommon Common`: Interface properties common to IP address family.
   - `std::set<InterfaceAddress<AddressType>> Addresses`: Assigned IPv4 or IPv6 unicast addresses and prefix lengths.
   - `DnsInfo<AddressType> DnsServers`: Configured DNS server IP addresses and DHCP state.
-  - `std::optional<DnsInfo<AddressType>> OriginalDnsServers`: Original DNS servers and DHCP state captured prior to any override.
 - **`InterfaceInfo`**:
   - `uint32_t InterfaceIndex`: Windows interface index (`NET_IFINDEX`).
   - `InterfaceLuid InterfaceLuid`: Persistent 64-bit interface LUID (`NET_LUID::Value`).
@@ -65,19 +64,35 @@ co_await monitor->Start();
 // Query active cached snapshot (keyed by InterfaceLuid)
 const auto& interfaces = monitor->GetInterfaces(false);
 
-// Re-query interfaces and addresses while preserving OriginalDnsServers
+// Re-query interfaces and addresses
 monitor->Refresh();
-
-// Override interface DNS servers by LUID with std::vector<gh::Interface::IpAddress> (IPv4, IPv6, or both)
-auto overrideRes = monitor->OverrideDnsServers(ifLuid, newDnsServers);
-
-// Restore interface DNS servers by LUID (returns std::expected<void, std::string>)
-auto restoreRes = monitor->RestoreDnsServers(ifLuid);
 
 // Stop service
 co_await monitor->Stop();
+```
 
-// On destruction (~InterfaceMonitor), any remaining active DNS overrides are automatically restored
+---
+
+### `DnsCacheMonitor` Service
+
+`DnsCacheMonitor` inherits from `gh::ServiceBase` and monitors a Windows service (default: `L"Dnscache"`) via Service Control Manager notifications (`NotifyServiceStatusChangeW`), invoking a callback on the Boost.Asio / OmniFiber executor thread whenever the service's running process ID changes.
+
+```cpp
+#include "DnsCacheMonitor.hpp"
+
+auto monitor = std::make_shared<gh::windows::network::DnsCacheMonitor>(
+    ioContext.get_executor(),
+    [](std::optional<gh::Interface::ProcessId> pid) -> void {
+      // Called on the executor thread whenever the service PID changes (or becomes std::nullopt on stop)
+    });
+
+// Start monitoring (queries initial PID synchronously in DoStart)
+auto err = co_await monitor->Start();
+auto initialPid = monitor->GetProcessId();
+auto state = monitor->GetServiceState();
+
+// Stop monitoring and join the SCM notification thread
+co_await monitor->Stop();
 ```
 
 ---

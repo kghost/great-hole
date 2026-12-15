@@ -49,16 +49,6 @@ The `InterfaceMonitor` module provides non-blocking, event-driven network interf
 - **Initial Query (`QueryAddresses`)**: Iterates all unicast IP addresses returned by `GetAdaptersAddresses`. Beyond populating `_Addresses`, `QueryAddresses` populates the `Addresses` set (`std::set<InterfaceAddress<AddressType>>`) within `_Interfaces[luid].V4Info` (IPv4) and `_Interfaces[luid].V6Info` (IPv6). `InterfaceAddress` provides a defaulted `operator<=>` for ordered set storage.
 - **Event-Driven Synchronization (`HandleAddressChangeEvent`)**: On `MibAddInstance`, `MibDeleteInstance`, or `MibParameterNotification` events, `HandleAddressChangeEvent` dynamically updates both `_Addresses` and the corresponding `Addresses` set in `_Interfaces[luid].V4Info` or `_Interfaces[luid].V6Info`. Address movement between interfaces or prefix length updates are handled by converting the event or row interface information to LUID and removing stale entries before inserting new ones.
 
-### 2.4 DNS Server Overriding & Restoration (`OverrideDnsServers` / `RestoreDnsServers`)
-
-- **Interface Identification by LUID**: DNS overriding and restoring operations take `InterfaceLuid` (`uint64_t`) as their primary interface identifier. The 64-bit LUID is converted to `GUID` via `ConvertInterfaceLuidToGuid` before interacting with the system DNS settings.
-- **Unified Single API for IPv4 & IPv6**: `OverrideDnsServers` accepts a single list `std::vector<Interface::IpAddress>` which may contain IPv4 addresses (`Ip4Address`), IPv6 addresses (`Ip6Address`), or both. The method partitions addresses by family and overrides IPv4 and/or IPv6 DNS servers as appropriate on the target adapter in a single call.
-- **Original DNS Preservation**: Before modifying DNS configuration, `OverrideDnsServers` checks if `OriginalDnsServers` (`std::optional<DnsInfo<AddressType>>`) has a value. If uninitialized (`!OriginalDnsServers.has_value()`), current `DnsServers` are saved into `OriginalDnsServers`. If `OriginalDnsServers` already has a value, this step is skipped to preserve initial adapter state across multiple override calls.
-- **OS Configuration**: Uses `SetInterfaceDnsSettings` from `netioapi.h` with `DNS_INTERFACE_SETTINGS_VERSION1` and `DNS_SETTING_NAMESERVER` (plus `DNS_SETTING_IPV6` for IPv6) to configure system DNS servers for the target interface.
-- **Cache Update**: Updates `DnsServers` in `IpInterfaceInfo` with the new target DNS servers upon successful configuration.
-- **Restoration**: `RestoreDnsServers` retrieves the captured `OriginalDnsServers`, restores them using `SetInterfaceDnsSettings`, resets `OriginalDnsServers` to `std::nullopt`, and restores DHCP or static settings accordingly.
-- **Automatic RAII Cleanup in Destructor**: In `InterfaceMonitor::~InterfaceMonitor()`, the monitor iterates over all tracked interfaces and automatically calls `RestoreDnsServers(luid)` for any interface that has active `OriginalDnsServers` (IPv4 or IPv6), ensuring no DNS overrides leak if the service or application terminates without explicit restoration.
-
 ---
 
 ## 3. Concurrency & Fiber Synchronization
@@ -66,3 +56,22 @@ The `InterfaceMonitor` module provides non-blocking, event-driven network interf
 1. **State Protection**: Interface entries (`_Interfaces`) and IP address mappings (`_Addresses`) are managed within the service. `GetInterfaces()` returns `_Interfaces` and `GetAddressInfo()` returns `_Addresses`.
 2. **Fiber Integration**: The worker fiber in `DoWork()` awaits on both service cancellation (`_Stop.GetFiberCancelEvent()`) and `_TaskQueue` using `Omni::Fiber::Select`.
 3. **Event Processing**: Queue events (`AddressChangeEvent` / `InterfaceChangeEvent`) are processed inside `DoWork()` using `std::visit`, extracting updated row attributes (`GetIpInterfaceEntry` / `GetUnicastIpAddressEntry`) and maintaining cached snapshots while logging changes.
+
+---
+
+## 4. Windows `Dnscache` Service Monitor (`DnsCacheMonitor`)
+
+`DnsCacheMonitor` (`DnsCacheMonitor.hpp` / `DnsCacheMonitor.cpp`) monitors a Windows service (default `L"Dnscache"`) for PID changes without blocking the Boost.Asio / OmniFiber event loop.
+
+### 4.1 SCM Notification Architecture
+
+- `NotifyServiceStatusChangeW` delivers status notifications as user-mode APCs to the thread that registered the notification during an alertable wait (`WaitForSingleObjectEx(..., TRUE)`).
+- Because Boost.Asio's IOCP loop does not perform alertable waits, `DnsCacheMonitor` owns a dedicated background thread (`_MonitorThread`) that loops on `NotifyServiceStatusChangeW` + `WaitForSingleObjectEx(_StopEvent, INFINITE, TRUE)`.
+- In `DoStart()`, the monitor creates a manual-reset `_StopEvent`, opens SCM (`SC_MANAGER_CONNECT`) and the target service (`SERVICE_QUERY_STATUS`), queries the initial status/PID synchronously via `QueryServiceStatusEx(..., SC_STATUS_PROCESS_INFO, ...)`, and transfers ownership of the SCM/service handles to `_MonitorThread`.
+- When the APC fires (`WAIT_IO_COMPLETION`), `_MonitorThread` pushes a `ServiceStatusEvent{State, ProcessId}` into `Omni::Fiber::ExternalQueue<ServiceStatusEvent>`.
+- `DoWork()` selects on `_Stop.GetFiberCancelEvent()` and `_TaskQueue`. On each event, `HandleStatusEvent()` updates `_CurrentState` and deduplicates against `_CurrentPid`; only when `event.ProcessId != _CurrentPid` does it update `_CurrentPid` and invoke `_OnPidChanged(_CurrentPid)` on the fiber thread.
+
+### 4.2 Shutdown & Resilience
+
+- **Safe Shutdown**: `DoGracefulStop()` (and `~DnsCacheMonitor()` as a fallback) signals `_StopEvent` and joins `_MonitorThread`. Inside `MonitorThreadProc`, `ApcContext` and `SERVICE_NOTIFYW` are declared before the RAII `AutoServiceHandle` objects so `CloseServiceHandle` cancels any pending SCM notification before the notify buffer leaves scope.
+- **Lag & Transient Error Recovery**: If `NotifyServiceStatusChangeW` returns `ERROR_SERVICE_NOTIFY_CLIENT_LAGGING`, the worker closes and reopens both SCM and service handles, pushes a fresh `QueryServiceStatusEx` snapshot, and resumes notifications. Other transient failures trigger an interruptible 1 s backoff wait on `_StopEvent` before reopening.

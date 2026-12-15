@@ -31,7 +31,6 @@ template <AddressTypes AddressType> struct IpInterfaceInfo {
   IpInterfaceCommon Common;
   std::set<InterfaceAddress<AddressType>> Addresses;
   DnsInfo<AddressType> DnsServers;
-  std::optional<DnsInfo<AddressType>> OriginalDnsServers;
 };
 
 using InterfaceLuid = uint64_t;
@@ -123,11 +122,6 @@ public:
   virtual auto GetConnections() -> std::vector<TrackedConnectionInfo> = 0;
   virtual auto GetProcessTree() -> std::vector<ProcessInfo> = 0;
   virtual auto GetInterfaces(bool refresh) -> std::vector<InterfaceInfo> = 0;
-
-  // DNS Interface Override
-  virtual auto OverrideDnsServers(InterfaceLuid interfaceLuid, const std::vector<IpAddress>& dnsServers)
-      -> std::expected<void, std::string> = 0;
-  virtual auto RestoreDnsServers(InterfaceLuid interfaceLuid) -> std::expected<void, std::string> = 0;
 
   // WFP Diagnostics & Service Control
   virtual auto GetWfpCallouts(bool includeAll = false) -> std::expected<std::vector<WfpCalloutInfo>, std::string> = 0;
