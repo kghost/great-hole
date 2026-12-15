@@ -811,26 +811,26 @@ auto VpnClient::MigrateTun() -> Omni::Fiber::Coroutine<ErrorCode> {
 }
 
 auto VpnClient::Resolve(const ConnectionTracker::ConnectionKey& key) const
-    -> std::optional<Interface::PolicyRule::RoutingAction> {
+    -> std::optional<Interface::RoutingAction> {
   auto tunnelPort = GetLocalPort();
   if (!tunnelPort.has_value()) {
     return std::nullopt;
   }
   return std::visit(
       Overload{
-          [&](const ConnectionTracker::Ip4UdpKey& udpKey) -> std::optional<Interface::PolicyRule::RoutingAction> {
+          [&](const ConnectionTracker::Ip4UdpKey& udpKey) -> std::optional<Interface::RoutingAction> {
             if (udpKey.LocalPort == tunnelPort.value()) {
-              return Interface::PolicyRule::ByPassRoute{};
+              return Interface::ByPassRoute{};
             }
             return std::nullopt;
           },
-          [&](const ConnectionTracker::Ip6UdpKey& udpKey) -> std::optional<Interface::PolicyRule::RoutingAction> {
+          [&](const ConnectionTracker::Ip6UdpKey& udpKey) -> std::optional<Interface::RoutingAction> {
             if (udpKey.LocalPort == tunnelPort.value()) {
-              return Interface::PolicyRule::ByPassRoute{};
+              return Interface::ByPassRoute{};
             }
             return std::nullopt;
           },
-          [](const auto&) -> std::optional<Interface::PolicyRule::RoutingAction> { return std::nullopt; },
+          [](const auto&) -> std::optional<Interface::RoutingAction> { return std::nullopt; },
       },
       key);
 }

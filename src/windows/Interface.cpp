@@ -60,12 +60,12 @@ public:
 
   // Policy Interface
   void ClearPathRegistry() override;
-  void AddPathPolicy(const std::string& path, const PolicyRule& policy) override;
+  void AddPathPolicy(const std::string& path, const ProcessPolicy& policy) override;
   void RemovePathPolicy(const std::string& path) override;
-  auto GetAllPolicies() -> std::unordered_map<std::string, PolicyRule> override;
-  auto AddProcessPolicy(ProcessSequence process, const PolicyRule& policy) -> std::expected<void, std::string> override;
+  auto GetAllPolicies() -> std::unordered_map<std::string, ProcessPolicy> override;
+  auto AddProcessPolicy(ProcessSequence process, const ProcessPolicy& policy) -> std::expected<void, std::string> override;
   auto LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                        const PolicyRule& policy) -> std::expected<ProcessSequence, std::string> override;
+                        const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string> override;
   auto GetFlows() -> std::vector<FlowInfo> override;
   auto GetConnections() -> std::vector<TrackedConnectionInfo> override;
   auto GetProcessTree() -> std::vector<ProcessInfo> override;
@@ -386,7 +386,7 @@ void PlatformImpl::ClearPathRegistry() {
   future.get();
 }
 
-void PlatformImpl::AddPathPolicy(const std::string& path, const PolicyRule& policy) {
+void PlatformImpl::AddPathPolicy(const std::string& path, const ProcessPolicy& policy) {
   std::promise<void> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise, path, policy](auto& context) -> Omni::Fiber::Coroutine<void> {
@@ -408,8 +408,8 @@ void PlatformImpl::RemovePathPolicy(const std::string& path) {
   future.get();
 }
 
-auto PlatformImpl::GetAllPolicies() -> std::unordered_map<std::string, PolicyRule> {
-  std::promise<std::unordered_map<std::string, PolicyRule>> promise;
+auto PlatformImpl::GetAllPolicies() -> std::unordered_map<std::string, ProcessPolicy> {
+  std::promise<std::unordered_map<std::string, ProcessPolicy>> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise](auto& context) -> Omni::Fiber::Coroutine<void> {
     promise.set_value(context.PolicyEngine->GetAllPolicies());
@@ -418,7 +418,7 @@ auto PlatformImpl::GetAllPolicies() -> std::unordered_map<std::string, PolicyRul
   return future.get();
 }
 
-auto PlatformImpl::AddProcessPolicy(ProcessSequence process, const PolicyRule& policy)
+auto PlatformImpl::AddProcessPolicy(ProcessSequence process, const ProcessPolicy& policy)
     -> std::expected<void, std::string> {
   std::promise<std::expected<void, std::string>> promise;
   auto future = promise.get_future();
@@ -430,7 +430,7 @@ auto PlatformImpl::AddProcessPolicy(ProcessSequence process, const PolicyRule& p
 }
 
 auto PlatformImpl::LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                                    const PolicyRule& policy) -> std::expected<ProcessSequence, std::string> {
+                                    const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string> {
   std::promise<std::expected<ProcessSequence, std::string>> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise, imagePath, commandLine, policy](auto& context) -> Omni::Fiber::Coroutine<void> {

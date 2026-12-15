@@ -28,8 +28,8 @@ On Windows (`_WIN32`), `Interface.hpp` controls symbol visibility for `CreatePla
 | Header | Contents |
 | :--- | :--- |
 | `Interface.hpp` | `PlatformInterface` abstract class, `GREAT_HOLE_INTERFACE_API` macro, and `CreatePlatform()` factory declaration. Automatically includes `InterfaceWin32.hpp` on `_WIN32` and `InterfaceAndroid.hpp` on `__ANDROID__`. |
-| `InterfaceCommonTypes.hpp` | Cross-platform primitives: IP address types, enums (`LogLevel`, `TunnelState`, `PolicyScope`), traffic stats, `VpnEndpoint`, `PolicyRule`, `DataPlaneCallbacks`, DNS forwarder configuration, and `DnsForwarderCallbacks`. |
-| `InterfaceWin32.hpp` | Windows-only `PlatformInterfaceWin32` extension interface and Windows network/process/flow introspection structs. |
+| `InterfaceCommonTypes.hpp` | Cross-platform primitives: IP address types, enums (`LogLevel`, `TunnelState`), traffic stats, `VpnEndpoint`, `RoutingAction` (and route variants), `DataPlaneCallbacks`, DNS forwarder configuration, and `DnsForwarderCallbacks`. |
+| `InterfaceWin32.hpp` | Windows-only `PlatformInterfaceWin32` extension interface, `AddressTypes` / `InterfaceAddress`, `ProcessPolicy` (with nested `PolicyScope`), and Windows network/process/flow introspection structs. |
 | `InterfaceAndroid.hpp` | Android-only `PlatformInterfaceAndroid` extension interface and `FlowPolicyResolver` callback interface for TUN fd lifecycle and per-flow routing. |
 
 ---
@@ -79,19 +79,19 @@ On `_WIN32`, `PlatformInterface` inherits from `PlatformInterfaceWin32`, adding 
 ### WinDivert VPN & DNS Forwarder
 
 - **`StartVpnWinDivert(std::span<IpAddress> addresses, std::span<uint8_t> encryptionKey, const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks) -> std::error_code`**: Starts the local DNS forwarder and the WinDivert-backed VPN tunnel data plane with the assigned local IP addresses and symmetric encryption key. `dnsCallbacks` must remain valid until `StopVpn()` (or `StopEngine()`) returns.
-  - `dnsConfig.Listeners` must contain either **0** entries (in which case Windows injects `DnsEndpointListenerConfiguration{}`) or **1** `DnsEndpointListenerConfiguration{}` tag. Passing `DnsListenerConfiguration` or more than one listener returns `std::errc::invalid_argument`. `dnsConfig.DohAction` configures the routing action for DoH/DoT ports (default `PolicyRule::ByPassRoute{}`).
+  - `dnsConfig.Listeners` must contain either **0** entries (in which case Windows injects `DnsEndpointListenerConfiguration{}`) or **1** `DnsEndpointListenerConfiguration{}` tag. Passing `DnsListenerConfiguration` or more than one listener returns `std::errc::invalid_argument`. `dnsConfig.DohAction` configures the routing action for DoH/DoT ports (default `ByPassRoute{}`).
 - **`GetDnsForwarderConfiguration() -> DnsForwarderConfiguration`**: Retrieves the currently active DNS forwarder configuration.
 
 ### Routing Policy Control
 
 - **`ClearPathRegistry()`**: Removes all executable path-based routing policies.
-- **`AddPathPolicy(const std::string& path, const PolicyRule& policy)`**: Associates a routing policy with an executable path.
+- **`AddPathPolicy(const std::string& path, const ProcessPolicy& policy)`**: Associates a routing policy with an executable path.
 - **`RemovePathPolicy(const std::string& path)`**: Removes the policy for a specific executable path.
-- **`GetAllPolicies() -> std::unordered_map<std::string, PolicyRule>`**: Returns a snapshot of all registered path policies.
-- **`AddProcessPolicy(ProcessSequence process, const PolicyRule& policy) -> std::expected<void, std::string>`**: Assigns a routing policy to a running process identified by its `ProcessSequence`.
-- **`LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine, const PolicyRule& policy) -> std::expected<ProcessSequence, std::string>`**: Launches a new process with a routing policy attached from startup, returning its `ProcessSequence`.
+- **`GetAllPolicies() -> std::unordered_map<std::string, ProcessPolicy>`**: Returns a snapshot of all registered path policies.
+- **`AddProcessPolicy(ProcessSequence process, const ProcessPolicy& policy) -> std::expected<void, std::string>`**: Assigns a routing policy to a running process identified by its `ProcessSequence`.
+- **`LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine, const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string>`**: Launches a new process with a routing policy attached from startup, returning its `ProcessSequence`.
 
-Unmatched flows and processes always fall back to `PolicyRule::ByPassRoute`.
+Unmatched flows and processes always fall back to `ByPassRoute`.
 
 ### Runtime Introspection
 
@@ -120,16 +120,15 @@ On `__ANDROID__`, `PlatformInterface` inherits from `PlatformInterfaceAndroid`, 
 
 ### Network Addresses
 - `Ip4Address` (`std::array<uint8_t, 4> Bytes`), `Ip6Address` (`std::array<uint8_t, 16> Bytes`), and `IpAddress = std::variant<Ip4Address, Ip6Address>`.
-- `AddressTypes` concept constrains templates to `Ip4Address` or `Ip6Address`.
-- `InterfaceAddress<AddressType>` pairs an `Address` with a CIDR `PrefixLength`.
+- On Windows (`InterfaceWin32.hpp`), the `AddressTypes` concept constrains templates to `Ip4Address` or `Ip6Address`, and `InterfaceAddress<AddressType>` pairs an `Address` with a CIDR `PrefixLength`.
 
-### Routing Policies (`PolicyRule`)
-A `PolicyRule` combines a `PolicyScope` (`SingleProcess` or `ProcessSubtree`) with a `RoutingAction` variant:
-- `PolicyRule::ByPassRoute`: Send traffic directly, bypassing the VPN.
-- `PolicyRule::DiscardRoute`: Drop matching traffic.
-- `PolicyRule::EndpointRoute`: Route traffic through a specific `VpnEndpoint`.
-- `PolicyRule::SplitRoute`: Route using named internal per-port split rules (`std::weak_ptr<gh::SplitRule> Rules`).
-- `PolicyRule::DnsForwardRoute`: Forward matching DNS packets to a `gh::DnsPacketEndpoint` (`std::weak_ptr<gh::DnsPacketEndpoint>`, implemented by `gh::dns::DnsEndpointListener`).
+### Routing Actions & Policies (`RoutingAction`, `ProcessPolicy`)
+A `RoutingAction` variant models per-flow routing decisions (and on Windows, `ProcessPolicy` in `InterfaceWin32.hpp` pairs a `RoutingAction` with a `ProcessPolicy::PolicyScope` of `SingleProcess` or `ProcessSubtree`):
+- `ByPassRoute`: Send traffic directly, bypassing the VPN.
+- `DiscardRoute`: Drop matching traffic.
+- `EndpointRoute`: Route traffic through a specific `VpnEndpoint`.
+- `SplitRoute`: Route using named internal per-port split rules (`std::weak_ptr<gh::SplitRule> Rules`).
+- `DnsForwardRoute`: Forward matching DNS packets to a `gh::DnsPacketEndpoint` (`std::weak_ptr<gh::DnsPacketEndpoint>`, implemented by `gh::dns::DnsEndpointListener`).
 
 ### Traffic Statistics
 - `TrafficStats`: Tracks `ForwardBytes`, `BackwardBytes`, `ForwardPackets`, `BackwardPackets`, with helper mutators `OnForward(uint64_t bytes)` and `OnBackword(uint64_t bytes)` (and `+` / `+=` operators).

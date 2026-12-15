@@ -4,12 +4,9 @@
 #include <string>
 #include <unordered_map>
 
-#include "InterfaceCommonTypes.hpp"
+#include "InterfaceWin32.hpp"
 
 namespace gh::policy {
-
-using PolicyScope = Interface::PolicyScope;
-using PolicyRule = Interface::PolicyRule;
 
 class PolicyRegistry {
 public:
@@ -23,16 +20,16 @@ public:
 
   void Clear();
 
-  void AddPathRule(const std::string& pathPattern, const PolicyRule& rule);
+  void AddPathRule(const std::string& pathPattern, const Interface::ProcessPolicy& rule);
   void RemovePathRule(const std::string& pathPattern);
-  [[nodiscard]] auto GetRuleForPath(const std::string& path) const -> std::optional<PolicyRule>;
-  [[nodiscard]] auto GetAllPolicies() const -> const std::unordered_map<std::string, PolicyRule>&;
+  [[nodiscard]] auto GetRuleForPath(const std::string& path) const -> std::optional<Interface::ProcessPolicy>;
+  [[nodiscard]] auto GetAllPolicies() const -> const std::unordered_map<std::string, Interface::ProcessPolicy>&;
 
 private:
-  std::unordered_map<std::string, PolicyRule> _PathRules;
+  std::unordered_map<std::string, Interface::ProcessPolicy> _PathRules;
 };
 
-auto PolicyRuleToString(const PolicyRule& rule) -> std::string;
-auto PolicyActionToString(const PolicyRule::RoutingAction& action) -> std::string;
+auto PolicyRuleToString(const Interface::ProcessPolicy& rule) -> std::string;
+auto PolicyActionToString(const Interface::RoutingAction& action) -> std::string;
 
 } // namespace gh::policy

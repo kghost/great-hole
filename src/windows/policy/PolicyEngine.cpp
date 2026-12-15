@@ -90,24 +90,24 @@ auto PolicyEngine::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
 
 void PolicyEngine::ClearPathRegistry() { _Registry.Clear(); }
 
-void PolicyEngine::AddPathPolicy(const std::string& path, const PolicyRule& policy) {
+void PolicyEngine::AddPathPolicy(const std::string& path, const Interface::ProcessPolicy& policy) {
   _Registry.AddPathRule(path, policy);
   _Selector.GetProcessTreeTracker().ApplyPathRule(path, policy);
 }
 
 void PolicyEngine::RemovePathPolicy(const std::string& path) { _Registry.RemovePathRule(path); }
 
-auto PolicyEngine::GetAllPolicies() const -> std::unordered_map<std::string, PolicyRule> {
+auto PolicyEngine::GetAllPolicies() const -> std::unordered_map<std::string, Interface::ProcessPolicy> {
   return _Registry.GetAllPolicies();
 }
 
-auto PolicyEngine::AddProcessPolicy(Interface::ProcessSequence process, const PolicyRule& policy)
+auto PolicyEngine::AddProcessPolicy(Interface::ProcessSequence process, const Interface::ProcessPolicy& policy)
     -> std::expected<void, std::string> {
   return _Selector.GetProcessTreeTracker().RegisterProcessPolicy(process, policy);
 }
 
 auto PolicyEngine::LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                                    const PolicyRule& policy)
+                                    const Interface::ProcessPolicy& policy)
     -> std::expected<Interface::ProcessSequence, std::string> {
   return _Selector.GetProcessTreeTracker().LaunchWithPolicy(imagePath, commandLine, policy);
 }

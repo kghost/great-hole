@@ -26,9 +26,9 @@ namespace {
 
 class StubPolicyResolver : public VpnPolicyResolverCallback {
 public:
-  Interface::PolicyRule::RoutingAction NextAction = Interface::PolicyRule::ByPassRoute{};
+  Interface::RoutingAction NextAction = Interface::ByPassRoute{};
 
-  auto ResolvePolicy(const ConnectionTracker::ConnectionKey& /*key*/) -> Interface::PolicyRule::RoutingAction override {
+  auto ResolvePolicy(const ConnectionTracker::ConnectionKey& /*key*/) -> Interface::RoutingAction override {
     return NextAction;
   }
 };
@@ -72,7 +72,7 @@ TEST(RoutingModeWinDivertTest, WinDivertModeSnatAndInputDrop) {
   StubAddressMonitor addrMonitor;
   auto splitRule = std::make_shared<SplitRule>();
   auto session = MakeTestSession();
-  resolver.NextAction = Interface::PolicyRule::EndpointRoute{.Endpoint = session};
+  resolver.NextAction = Interface::EndpointRoute{.Endpoint = session};
 
   // Without tunnel IPs -> Discard
   RoutingModeWinDivert emptyMode(resolver, splitRule, addrMonitor, {});
@@ -132,7 +132,7 @@ TEST(RoutingModeWinDivertTest, WinDivertModeDnsForwardRouteAndLocalSubnet) {
 
   RoutingModeWinDivert mode(resolver, splitRule, addrMonitor, {});
   mode.AttachConnectionTracker(tracker);
-  resolver.NextAction = Interface::PolicyRule::DnsForwardRoute{.Listener = dnsListener};
+  resolver.NextAction = Interface::DnsForwardRoute{.Listener = dnsListener};
 
   // 1. LAN subnet IPv4 UDP:53 -> Result::Normal with Mark::DnsForward (no SNAT)
   const auto lanSrc4 = boost::asio::ip::make_address_v4("192.168.1.10");
@@ -185,7 +185,7 @@ TEST(RoutingModeWinDivertTest, WinDivertModeUnsupportedPacketBypass) {
   };
   RoutingModeWinDivert mode(resolver, splitRule, addrMonitor, addrs);
   mode.AttachConnectionTracker(tracker);
-  resolver.NextAction = Interface::PolicyRule::EndpointRoute{.Endpoint = session};
+  resolver.NextAction = Interface::EndpointRoute{.Endpoint = session};
 
   // Unicast ICMPv6 Neighbor Solicitation (Type 135) to link-local gateway fe80::1 -> Result::Bypass (no mark)
   Packet ndpPacket(64);

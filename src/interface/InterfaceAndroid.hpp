@@ -19,7 +19,7 @@ public:
   auto operator=(FlowPolicyResolver&&) -> FlowPolicyResolver& = delete;
 
   virtual auto ResolveFlow(uint8_t protocol, const IpAddress& localAddress, uint16_t localPort,
-                           const IpAddress& remoteAddress, uint16_t remotePort) -> PolicyRule::RoutingAction = 0;
+                           const IpAddress& remoteAddress, uint16_t remotePort) -> RoutingAction = 0;
 };
 
 class PlatformInterfaceAndroid {

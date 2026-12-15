@@ -34,13 +34,13 @@ public:
   [[nodiscard]] auto GetPolicySelector() -> PolicySelector& { return _Selector; }
 
   void ClearPathRegistry();
-  void AddPathPolicy(const std::string& path, const PolicyRule& policy);
+  void AddPathPolicy(const std::string& path, const Interface::ProcessPolicy& policy);
   void RemovePathPolicy(const std::string& path);
-  [[nodiscard]] auto GetAllPolicies() const -> std::unordered_map<std::string, PolicyRule>;
-  auto AddProcessPolicy(Interface::ProcessSequence process, const PolicyRule& policy)
+  [[nodiscard]] auto GetAllPolicies() const -> std::unordered_map<std::string, Interface::ProcessPolicy>;
+  auto AddProcessPolicy(Interface::ProcessSequence process, const Interface::ProcessPolicy& policy)
       -> std::expected<void, std::string>;
   auto LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                        const PolicyRule& policy) -> std::expected<Interface::ProcessSequence, std::string>;
+                        const Interface::ProcessPolicy& policy) -> std::expected<Interface::ProcessSequence, std::string>;
 
 protected:
   auto DoStart() -> Omni::Fiber::Coroutine<ErrorCode> override;

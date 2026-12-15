@@ -27,7 +27,7 @@ constexpr uint16_t kDotPort = 853;
 } // namespace
 
 DnsEndpointListener::DnsEndpointListener(DnsRouter& router, std::weak_ptr<SplitRule> dnsCacheSplitRule,
-                                         Interface::PolicyRule::RoutingAction dohAction)
+                                         Interface::RoutingAction dohAction)
     : _Router(router), _DnsCacheSplitRule(std::move(dnsCacheSplitRule)), _DohAction(std::move(dohAction)) {}
 
 DnsEndpointListener::~DnsEndpointListener() {
@@ -77,10 +77,10 @@ auto DnsEndpointListener::Write(Packet& packet, Cancel& cancel) -> Omni::Fiber::
 }
 
 auto DnsEndpointListener::Resolve(const ConnectionTracker::ConnectionKey& key) const
-    -> std::optional<Interface::PolicyRule::RoutingAction> {
-  auto resolveUdp = [this](uint16_t remotePort) -> std::optional<Interface::PolicyRule::RoutingAction> {
+    -> std::optional<Interface::RoutingAction> {
+  auto resolveUdp = [this](uint16_t remotePort) -> std::optional<Interface::RoutingAction> {
     if (remotePort == kDnsPort) {
-      return Interface::PolicyRule::DnsForwardRoute{
+      return Interface::DnsForwardRoute{
           .Listener = std::const_pointer_cast<DnsEndpointListener>(shared_from_this()),
       };
     }
@@ -90,7 +90,7 @@ auto DnsEndpointListener::Resolve(const ConnectionTracker::ConnectionKey& key) c
     return std::nullopt;
   };
 
-  auto resolveTcp = [this](uint16_t remotePort) -> std::optional<Interface::PolicyRule::RoutingAction> {
+  auto resolveTcp = [this](uint16_t remotePort) -> std::optional<Interface::RoutingAction> {
     if (remotePort == kDohPort || remotePort == kDotPort) {
       return _DohAction;
     }
@@ -99,19 +99,19 @@ auto DnsEndpointListener::Resolve(const ConnectionTracker::ConnectionKey& key) c
 
   return std::visit(
       Overload{
-          [&](const ConnectionTracker::Ip4UdpKey& udp) -> std::optional<Interface::PolicyRule::RoutingAction> {
+          [&](const ConnectionTracker::Ip4UdpKey& udp) -> std::optional<Interface::RoutingAction> {
             return resolveUdp(udp.RemotePort);
           },
-          [&](const ConnectionTracker::Ip6UdpKey& udp) -> std::optional<Interface::PolicyRule::RoutingAction> {
+          [&](const ConnectionTracker::Ip6UdpKey& udp) -> std::optional<Interface::RoutingAction> {
             return resolveUdp(udp.RemotePort);
           },
-          [&](const ConnectionTracker::Ip4TcpKey& tcp) -> std::optional<Interface::PolicyRule::RoutingAction> {
+          [&](const ConnectionTracker::Ip4TcpKey& tcp) -> std::optional<Interface::RoutingAction> {
             return resolveTcp(tcp.RemotePort);
           },
-          [&](const ConnectionTracker::Ip6TcpKey& tcp) -> std::optional<Interface::PolicyRule::RoutingAction> {
+          [&](const ConnectionTracker::Ip6TcpKey& tcp) -> std::optional<Interface::RoutingAction> {
             return resolveTcp(tcp.RemotePort);
           },
-          [](const auto&) -> std::optional<Interface::PolicyRule::RoutingAction> { return std::nullopt; },
+          [](const auto&) -> std::optional<Interface::RoutingAction> { return std::nullopt; },
       },
       key);
 }

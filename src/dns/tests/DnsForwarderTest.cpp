@@ -174,12 +174,12 @@ TEST(DnsRouterTest, SuffixMatchingAndLongestMatchWins) {
   boost::asio::io_context io;
 
   auto defaultClient = std::make_shared<DnsUpstream>(
-      io.get_executor(), "default", std::vector<boost::asio::ip::udp::endpoint>{}, Interface::PolicyRule::ByPassRoute{});
+      io.get_executor(), "default", std::vector<boost::asio::ip::udp::endpoint>{}, Interface::ByPassRoute{});
   auto companyClient = std::make_shared<DnsUpstream>(
-      io.get_executor(), "company", std::vector<boost::asio::ip::udp::endpoint>{}, Interface::PolicyRule::ByPassRoute{});
+      io.get_executor(), "company", std::vector<boost::asio::ip::udp::endpoint>{}, Interface::ByPassRoute{});
   auto subCompanyClient = std::make_shared<DnsUpstream>(
       io.get_executor(), "subCompany", std::vector<boost::asio::ip::udp::endpoint>{},
-      Interface::PolicyRule::ByPassRoute{});
+      Interface::ByPassRoute{});
 
   DnsRouter::Configuration config{
       .DefaultRoute = defaultClient,
@@ -222,7 +222,7 @@ TEST(DnsUpstreamTest, EphemeralLocalPortBinding) {
         io.get_executor(), "test_upstream",
         std::vector<boost::asio::ip::udp::endpoint>{
             boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 53053)},
-        Interface::PolicyRule::ByPassRoute{});
+        Interface::ByPassRoute{});
 
     auto errStart = co_await client->Start();
     EXPECT_FALSE(errStart);
@@ -1033,9 +1033,9 @@ TEST(DnsForwarderTest, BindsAndUnbindsSplitRuleCallbacksOnStartAndStop) {
         .Upstreams =
             {
                 {"bypass_dns",
-                 {.ServerEndpoints = {ToDnsEndpoint(srv1)}, .Action = Interface::PolicyRule::ByPassRoute{}}},
+                 {.ServerEndpoints = {ToDnsEndpoint(srv1)}, .Action = Interface::ByPassRoute{}}},
                 {"discard_dns",
-                 {.ServerEndpoints = {ToDnsEndpoint(srv2)}, .Action = Interface::PolicyRule::DiscardRoute{}}},
+                 {.ServerEndpoints = {ToDnsEndpoint(srv2)}, .Action = Interface::DiscardRoute{}}},
             },
         .DefaultRoute = "bypass_dns",
     };
@@ -1056,8 +1056,8 @@ TEST(DnsForwarderTest, BindsAndUnbindsSplitRuleCallbacksOnStartAndStop) {
       co_return;
     }
 
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(itBypass->second.Action));
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(itDiscard->second.Action));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(itBypass->second.Action));
+    EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(itDiscard->second.Action));
 
     uint16_t bypassPort = itBypass->second.LocalPort;
     uint16_t discardPort = itDiscard->second.LocalPort;
@@ -1074,14 +1074,14 @@ TEST(DnsForwarderTest, BindsAndUnbindsSplitRuleCallbacksOnStartAndStop) {
     ConnectionTracker::ConnectionKey tcpKey = ConnectionTracker::Ip4TcpKey{
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = discardPort, .RemotePort = 53};
 
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(splitRule->Resolve(bypassKey)));
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(splitRule->Resolve(discardKey)));
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(splitRule->Resolve(tcpKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(splitRule->Resolve(bypassKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(splitRule->Resolve(discardKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(splitRule->Resolve(tcpKey)));
 
     co_await forwarder->Stop();
 
     // After Stop(), callback is removed and discardKey falls back to ByPassRoute
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(splitRule->Resolve(discardKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(splitRule->Resolve(discardKey)));
 
     testPassed = true;
     co_return;
@@ -1278,10 +1278,10 @@ TEST(DnsForwarderTest, DnsEndpointListenerRoundTripAndDohPolicy) {
         .Listeners = {Interface::DnsEndpointListenerConfiguration{}},
         .Upstreams =
             {
-                {"mock", {.ServerEndpoints = {ToDnsEndpoint(mockEp)}, .Action = Interface::PolicyRule::ByPassRoute{}}},
+                {"mock", {.ServerEndpoints = {ToDnsEndpoint(mockEp)}, .Action = Interface::ByPassRoute{}}},
             },
         .DefaultRoute = "mock",
-        .DohAction = Interface::PolicyRule::DiscardRoute{},
+        .DohAction = Interface::DiscardRoute{},
     };
 
     TestDnsForwarderCallbacks callbacks;
@@ -1297,7 +1297,7 @@ TEST(DnsForwarderTest, DnsEndpointListenerRoundTripAndDohPolicy) {
     if (!activeConfig.Listeners.empty()) {
       EXPECT_TRUE(std::holds_alternative<Interface::DnsEndpointListenerConfiguration>(activeConfig.Listeners[0]));
     }
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(activeConfig.DohAction));
+    EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(activeConfig.DohAction));
 
     // 2. Verify dnsCacheSplitRule resolves UDP:53 -> DnsForwardRoute and DoH ports -> DohAction
     const auto localV4 = boost::asio::ip::make_address_v4("192.168.1.50");
@@ -1319,14 +1319,14 @@ TEST(DnsForwarderTest, DnsEndpointListenerRoundTripAndDohPolicy) {
         .LocalAddress = localV4, .RemoteAddress = remoteV4, .LocalPort = 54005, .RemotePort = 123};
 
     auto v4Action = dnsCacheSplitRule->Resolve(v4DnsKey);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DnsForwardRoute>(v4Action));
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DnsForwardRoute>(dnsCacheSplitRule->Resolve(v6DnsKey)));
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(dnsCacheSplitRule->Resolve(dohTcpKey)));
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(dnsCacheSplitRule->Resolve(dohUdpKey)));
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(dnsCacheSplitRule->Resolve(dotTcpKey)));
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(dnsCacheSplitRule->Resolve(otherKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::DnsForwardRoute>(v4Action));
+    EXPECT_TRUE(std::holds_alternative<Interface::DnsForwardRoute>(dnsCacheSplitRule->Resolve(v6DnsKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(dnsCacheSplitRule->Resolve(dohTcpKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(dnsCacheSplitRule->Resolve(dohUdpKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(dnsCacheSplitRule->Resolve(dotTcpKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(dnsCacheSplitRule->Resolve(otherKey)));
 
-    auto weakListener = std::get<Interface::PolicyRule::DnsForwardRoute>(v4Action).Listener;
+    auto weakListener = std::get<Interface::DnsForwardRoute>(v4Action).Listener;
     auto listener = weakListener.lock();
     EXPECT_NE(listener, nullptr);
     if (!listener) {
@@ -1396,7 +1396,7 @@ TEST(DnsForwarderTest, DnsEndpointListenerRoundTripAndDohPolicy) {
     listener.reset();
     co_await forwarder->Stop();
     EXPECT_TRUE(weakListener.expired());
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(dnsCacheSplitRule->Resolve(v4DnsKey)));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(dnsCacheSplitRule->Resolve(v4DnsKey)));
 
     mockSocket.close();
     co_await (co_await Omni::Fiber::GetCurrentOmniFiber()).Join(mockFiber);
@@ -1476,9 +1476,9 @@ TEST(DnsForwarderTest, DualStackUpstreamSupportsIpv6AndIpv4Servers) {
         .Upstreams =
             {
                 {"v6_upstream",
-                 {.ServerEndpoints = {ToDnsEndpoint(mockV6Ep)}, .Action = Interface::PolicyRule::ByPassRoute{}}},
+                 {.ServerEndpoints = {ToDnsEndpoint(mockV6Ep)}, .Action = Interface::ByPassRoute{}}},
                 {"v4_upstream",
-                 {.ServerEndpoints = {ToDnsEndpoint(mockV4Ep)}, .Action = Interface::PolicyRule::DiscardRoute{}}},
+                 {.ServerEndpoints = {ToDnsEndpoint(mockV4Ep)}, .Action = Interface::DiscardRoute{}}},
             },
         .DefaultRoute = "v4_upstream",
         .Routes = {{"v6.test", "v6_upstream"}},
@@ -1513,10 +1513,10 @@ TEST(DnsForwarderTest, DualStackUpstreamSupportsIpv6AndIpv4Servers) {
     ConnectionTracker::ConnectionKey dnsKey = ConnectionTracker::Ip4UdpKey{
         .LocalAddress = localV4, .RemoteAddress = remoteV4, .LocalPort = 54100, .RemotePort = 53};
     auto action = dnsCacheSplitRule->Resolve(dnsKey);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DnsForwardRoute>(action));
+    EXPECT_TRUE(std::holds_alternative<Interface::DnsForwardRoute>(action));
     std::shared_ptr<DnsPacketEndpoint> listener;
-    if (std::holds_alternative<Interface::PolicyRule::DnsForwardRoute>(action)) {
-      listener = std::get<Interface::PolicyRule::DnsForwardRoute>(action).Listener.lock();
+    if (std::holds_alternative<Interface::DnsForwardRoute>(action)) {
+      listener = std::get<Interface::DnsForwardRoute>(action).Listener.lock();
     }
     EXPECT_NE(listener, nullptr);
 
@@ -1598,7 +1598,7 @@ TEST(DnsForwarderTest, DualStackUpstreamSupportsIpv6AndIpv4Servers) {
 TEST(DnsForwarderTest, DestroyUnstartedDnsEndpointListenerDoesNotAbort) {
   boost::asio::io_context io;
   auto defaultClient = std::make_shared<DnsUpstream>(
-      io.get_executor(), "default", std::vector<boost::asio::ip::udp::endpoint>{}, Interface::PolicyRule::ByPassRoute{});
+      io.get_executor(), "default", std::vector<boost::asio::ip::udp::endpoint>{}, Interface::ByPassRoute{});
   TestDnsForwarderCallbacks callbacks;
   DnsRouter router(DnsRouter::Configuration{.DefaultRoute = defaultClient, .Routes = {}}, callbacks);
   auto dnsCacheSplitRule = std::make_shared<SplitRule>();

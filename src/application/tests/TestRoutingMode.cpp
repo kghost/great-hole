@@ -23,9 +23,9 @@ namespace {
 
 class StubPolicyResolver : public VpnPolicyResolverCallback {
 public:
-  Interface::PolicyRule::RoutingAction NextAction = Interface::PolicyRule::ByPassRoute{};
+  Interface::RoutingAction NextAction = Interface::ByPassRoute{};
 
-  auto ResolvePolicy(const ConnectionTracker::ConnectionKey& /*key*/) -> Interface::PolicyRule::RoutingAction override {
+  auto ResolvePolicy(const ConnectionTracker::ConnectionKey& /*key*/) -> Interface::RoutingAction override {
     return NextAction;
   }
 };
@@ -69,7 +69,7 @@ TEST(RoutingModeTest, TunModeOutputAndInputSelection) {
   StubRoutingModeTun mode(resolver, splitRule);
 
   // Output: EndpointRoute -> RouteVia without NAT
-  resolver.NextAction = Interface::PolicyRule::EndpointRoute{.Endpoint = session};
+  resolver.NextAction = Interface::EndpointRoute{.Endpoint = session};
   auto outAction = mode.SelectOutput(MakeIp4UdpKey());
   ASSERT_TRUE(outAction.has_value());
   EXPECT_TRUE(std::holds_alternative<std::monostate>(outAction->Nat));
@@ -78,7 +78,7 @@ TEST(RoutingModeTest, TunModeOutputAndInputSelection) {
   EXPECT_TRUE(std::holds_alternative<VpnClient::Mark::RouteVia>(outMark->GetValue()));
 
   // Output: ByPassRoute -> Bypass
-  resolver.NextAction = Interface::PolicyRule::ByPassRoute{};
+  resolver.NextAction = Interface::ByPassRoute{};
   auto bypassAction = mode.SelectOutput(MakeIp4UdpKey());
   ASSERT_TRUE(bypassAction.has_value());
   auto bypassMark = std::dynamic_pointer_cast<VpnClient::Mark>(bypassAction->Mark);

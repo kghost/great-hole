@@ -4,7 +4,7 @@
 
 namespace gh {
 
-/// \brief Base Endpoint type for packet-level DNS listeners referenced by PolicyRule::DnsForwardRoute.
+/// \brief Base Endpoint type for packet-level DNS listeners referenced by DnsForwardRoute.
 class DnsPacketEndpoint : public Endpoint {
 public:
   ~DnsPacketEndpoint() override = default;

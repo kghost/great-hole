@@ -186,7 +186,7 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
   - `Endpoint::Read(packet, cancel)` pops synthesized inbound IPv4/IPv6 + UDP DNS reply packets from `_ResponsePipe` (returning `kEndOfStream` on shutdown).
   - `DoWork()` awaits `_QueryPipe`, extracts the UDP payload via `UdpPacketCodec::ExtractUdpPayload()`, dispatches to `DnsRouter::HandleRequest(payload, responder)`, and inside `responder` builds a swapped inbound reply via `UdpPacketCodec::BuildUdpReplyPacket()` and pushes it into `_ResponsePipe`.
 - Registers itself on `_DnsCacheSplitRule` in `DoStart()` (and unregisters in `DoGracefulStop()`):
-  - `Ip4UdpKey`/`Ip6UdpKey` with `RemotePort == 53` -> `PolicyRule::DnsForwardRoute{weak_from_this()}`.
+  - `Ip4UdpKey`/`Ip6UdpKey` with `RemotePort == 53` -> `DnsForwardRoute{weak_from_this()}`.
   - `Ip4TcpKey`/`Ip6TcpKey` with `RemotePort == 443 || RemotePort == 853`, or `Ip4UdpKey`/`Ip6UdpKey` with `RemotePort == 443` -> configured `DohAction` (`ByPassRoute`, `DiscardRoute`, or `EndpointRoute`).
   - All other flows -> `std::nullopt` (falls back to `ByPassRoute`).
 
@@ -295,7 +295,7 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
   - `_Upstreams`: `std::vector<std::shared_ptr<DnsUpstream>>`.
   - `_VpnSplitRule`: `std::weak_ptr<SplitRule>`.
 - **Construction Initialization**:
-  - Instantiates `DnsUpstream` instances for each key-value pair in `config.Upstreams`, forwarding `upstreamConfig.Action` (`PolicyRule::RoutingAction`).
+  - Instantiates `DnsUpstream` instances for each key-value pair in `config.Upstreams`, forwarding `upstreamConfig.Action` (`RoutingAction`).
   - Builds `DnsRouter::Configuration` resolving upstream names to `std::weak_ptr<DnsUpstream>` for the default route (`config.DefaultRoute`) and domain suffix rules (`config.Routes`).
   - Instantiates `DnsRouter` with the prepared configuration and forwarded `callbacks` reference (`DnsForwarderCallbacks&`).
   - Instantiates `DnsListener` (for `DnsListenerConfiguration`) or `DnsEndpointListener` (for `DnsEndpointListenerConfiguration`, carrying `DnsCacheSplitRule` and `DohAction`) for each entry in `config.Listeners`, connecting each listener to `_Router`.

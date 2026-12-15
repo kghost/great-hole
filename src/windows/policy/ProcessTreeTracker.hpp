@@ -31,7 +31,7 @@ struct ProcessNode {
   std::optional<Interface::ProcessSequence> ParentProcessSequence{0};
   Interface::ProcessId ProcessId{0};
   std::optional<std::string> ExecutablePath;
-  std::optional<PolicyRule> Policy;
+  std::optional<Interface::ProcessPolicy> Policy;
   std::set<Interface::ProcessSequence> Children;
 };
 
@@ -53,25 +53,25 @@ public:
   auto DoWork() -> Omni::Fiber::Coroutine<void> override;
   auto DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> override;
 
-  auto RegisterProcessPolicy(Interface::ProcessSequence process, const PolicyRule& rule)
+  auto RegisterProcessPolicy(Interface::ProcessSequence process, const Interface::ProcessPolicy& rule)
       -> std::expected<void, std::string>;
   void SetDnsCacheProcess(std::optional<Interface::ProcessSequence> process);
   auto LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                        const PolicyRule& policy) -> std::expected<Interface::ProcessSequence, std::string>;
-  void ApplyPathRule(const std::string& imagePath, const PolicyRule& rule);
+                        const Interface::ProcessPolicy& policy) -> std::expected<Interface::ProcessSequence, std::string>;
+  void ApplyPathRule(const std::string& imagePath, const Interface::ProcessPolicy& rule);
 
   auto AddProcess(Interface::ProcessSequence process, Interface::ProcessSequence parentSeq, Interface::ProcessId pid,
                   std::optional<std::string> path) -> const ProcessNode&;
   void RemoveProcess(Interface::ProcessSequence process);
   void ClearAllMock();
-  auto GetAction(Interface::ProcessId process) -> std::optional<PolicyRule::RoutingAction>;
+  auto GetAction(Interface::ProcessId process) -> std::optional<Interface::RoutingAction>;
   [[nodiscard]] auto GetProcessTree() const -> std::vector<Interface::ProcessInfo>;
 
 private:
   friend class ::TestProcessTreeTracker;
 
   void EvaluatePolicyLocked(ProcessNode& node);
-  void ApplyPolicyToDescendantsLocked(const std::set<Interface::ProcessSequence>& children, const PolicyRule& rule);
+  void ApplyPolicyToDescendantsLocked(const std::set<Interface::ProcessSequence>& children, const Interface::ProcessPolicy& rule);
   void BuildInitialSnapshot();
   void EtwThreadProc();
   void HandleEtwEvent(PEVENT_RECORD record);

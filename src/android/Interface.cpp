@@ -44,32 +44,32 @@ class PolicyResolverAdapter : public VpnPolicyResolverCallback {
 public:
   void SetResolver(std::optional<std::reference_wrapper<FlowPolicyResolver>> resolver) { _Resolver = resolver; }
 
-  auto ResolvePolicy(const ConnectionTracker::ConnectionKey& key) -> PolicyRule::RoutingAction override {
+  auto ResolvePolicy(const ConnectionTracker::ConnectionKey& key) -> RoutingAction override {
     if (!_Resolver.has_value()) {
-      return PolicyRule::DiscardRoute{};
+      return DiscardRoute{};
     }
     auto& resolver = _Resolver->get();
-    return std::visit(Overload{[&resolver](const ConnectionTracker::Ip4TcpKey& k) -> PolicyRule::RoutingAction {
+    return std::visit(Overload{[&resolver](const ConnectionTracker::Ip4TcpKey& k) -> RoutingAction {
                                  return resolver.ResolveFlow(6, ToInterfaceAddress(k.LocalAddress), k.LocalPort,
                                                              ToInterfaceAddress(k.RemoteAddress), k.RemotePort);
                                },
-                               [&resolver](const ConnectionTracker::Ip6TcpKey& k) -> PolicyRule::RoutingAction {
+                               [&resolver](const ConnectionTracker::Ip6TcpKey& k) -> RoutingAction {
                                  return resolver.ResolveFlow(6, ToInterfaceAddress(k.LocalAddress), k.LocalPort,
                                                              ToInterfaceAddress(k.RemoteAddress), k.RemotePort);
                                },
-                               [&resolver](const ConnectionTracker::Ip4UdpKey& k) -> PolicyRule::RoutingAction {
+                               [&resolver](const ConnectionTracker::Ip4UdpKey& k) -> RoutingAction {
                                  return resolver.ResolveFlow(17, ToInterfaceAddress(k.LocalAddress), k.LocalPort,
                                                              ToInterfaceAddress(k.RemoteAddress), k.RemotePort);
                                },
-                               [&resolver](const ConnectionTracker::Ip6UdpKey& k) -> PolicyRule::RoutingAction {
+                               [&resolver](const ConnectionTracker::Ip6UdpKey& k) -> RoutingAction {
                                  return resolver.ResolveFlow(17, ToInterfaceAddress(k.LocalAddress), k.LocalPort,
                                                              ToInterfaceAddress(k.RemoteAddress), k.RemotePort);
                                },
-                               [&resolver](const ConnectionTracker::IcmpKey& k) -> PolicyRule::RoutingAction {
+                               [&resolver](const ConnectionTracker::IcmpKey& k) -> RoutingAction {
                                  return resolver.ResolveFlow(1, ToInterfaceAddress(k.LocalAddress), k.Id,
                                                              ToInterfaceAddress(k.RemoteAddress), 0);
                                },
-                               [&resolver](const ConnectionTracker::Icmp6Key& k) -> PolicyRule::RoutingAction {
+                               [&resolver](const ConnectionTracker::Icmp6Key& k) -> RoutingAction {
                                  return resolver.ResolveFlow(58, ToInterfaceAddress(k.LocalAddress), k.Id,
                                                              ToInterfaceAddress(k.RemoteAddress), 0);
                                }},

@@ -16,13 +16,13 @@ PolicySelector::PolicySelector(boost::asio::any_io_executor& executor, const Pol
           std::make_shared<ProcessTreeTracker>(executor, registry, std::move(vpnSplitRule), std::move(dnsCacheSplitRule))) {}
 
 auto PolicySelector::ResolvePolicy(const ConnectionTracker::ConnectionKey& key)
-    -> Interface::PolicyRule::RoutingAction {
+    -> Interface::RoutingAction {
   auto process = _FlowTracker.GetProcessForConnection(key);
   if (process.has_value()) {
     auto action = _TreeTracker->GetAction(process.value());
     if (action.has_value()) {
       auto resolvedAction = action.value();
-      if (const auto* splitRoute = std::get_if<Interface::PolicyRule::SplitRoute>(&resolvedAction)) {
+      if (const auto* splitRoute = std::get_if<Interface::SplitRoute>(&resolvedAction)) {
         resolvedAction = SplitRule::ResolveRoute(*splitRoute, key);
       }
       BOOST_LOG_SEV(_Logger, boost::log::trivial::trace)
@@ -32,14 +32,14 @@ auto PolicySelector::ResolvePolicy(const ConnectionTracker::ConnectionKey& key)
     } else {
       BOOST_LOG_SEV(_Logger, boost::log::trivial::trace)
           << "ResolvePolicy: key=" << key << " process=" << process.value() << " - no action found, defaulting to "
-          << PolicyActionToString(Interface::PolicyRule::ByPassRoute{});
-      return Interface::PolicyRule::ByPassRoute{};
+          << PolicyActionToString(Interface::ByPassRoute{});
+      return Interface::ByPassRoute{};
     }
   } else {
     BOOST_LOG_SEV(_Logger, boost::log::trivial::trace)
         << "ResolvePolicy: key=" << key << " - no process found, defaulting to "
-        << PolicyActionToString(Interface::PolicyRule::ByPassRoute{});
-    return Interface::PolicyRule::ByPassRoute{};
+        << PolicyActionToString(Interface::ByPassRoute{});
+    return Interface::ByPassRoute{};
   }
 }
 

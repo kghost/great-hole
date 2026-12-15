@@ -84,7 +84,7 @@ public:
 
   auto ResolveFlow(uint8_t protocol, const Interface::IpAddress& localAddress, uint16_t localPort,
                    const Interface::IpAddress& remoteAddress, uint16_t remotePort)
-      -> Interface::PolicyRule::RoutingAction override;
+      -> Interface::RoutingAction override;
 
   auto GetTrafficStats(jlong endpointHandle) -> std::optional<Interface::VpnTrafficStats>;
 
@@ -197,7 +197,7 @@ auto JniSession::FindEndpoint(const VpnClientSession* ptr) const -> Interface::V
 
 auto JniSession::ResolveFlow(uint8_t protocol, const Interface::IpAddress& localAddress, uint16_t localPort,
                              const Interface::IpAddress& remoteAddress, uint16_t remotePort)
-    -> Interface::PolicyRule::RoutingAction {
+    -> Interface::RoutingAction {
   JNIEnv* env = GetEnv();
   jbyteArray localBytes = env->NewByteArray(16);
   if ((localBytes == nullptr) || (env->ExceptionCheck() != 0U)) {
@@ -205,7 +205,7 @@ auto JniSession::ResolveFlow(uint8_t protocol, const Interface::IpAddress& local
     if (env->ExceptionCheck() != 0U) {
       env->ExceptionClear();
     }
-    return Interface::PolicyRule::DiscardRoute{};
+    return Interface::DiscardRoute{};
   }
   auto v6Local = ToMappedV6Bytes(localAddress);
   env->SetByteArrayRegion(localBytes, 0, 16, reinterpret_cast<const jbyte*>(v6Local.data()));
@@ -217,7 +217,7 @@ auto JniSession::ResolveFlow(uint8_t protocol, const Interface::IpAddress& local
       env->ExceptionClear();
     }
     env->DeleteLocalRef(localBytes);
-    return Interface::PolicyRule::DiscardRoute{};
+    return Interface::DiscardRoute{};
   }
   auto v6Remote = ToMappedV6Bytes(remoteAddress);
   env->SetByteArrayRegion(remoteBytes, 0, 16, reinterpret_cast<const jbyte*>(v6Remote.data()));
@@ -240,10 +240,10 @@ auto JniSession::ResolveFlow(uint8_t protocol, const Interface::IpAddress& local
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast, performance-no-int-to-ptr)
     auto endpoint = FindEndpoint(reinterpret_cast<const VpnClientSession*>(endpointHandle));
     if (auto sharedSession = endpoint.lock()) {
-      return Interface::PolicyRule::EndpointRoute{endpoint};
+      return Interface::EndpointRoute{endpoint};
     }
   }
-  return Interface::PolicyRule::DiscardRoute{};
+  return Interface::DiscardRoute{};
 }
 
 void JniSession::OnVpnStateChanged(Interface::TunnelState state, const std::string& message) {

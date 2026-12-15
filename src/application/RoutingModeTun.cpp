@@ -18,22 +18,22 @@ auto RoutingModeTun::SelectOutput(const ConnectionTracker::ConnectionKey& key)
   using Action = ConnectionTracker::Selector::Action;
   auto action = ResolvePolicyAction(_PolicyResolver, key);
   return std::visit(
-      Overload{[](const Interface::PolicyRule::ByPassRoute&) -> std::optional<Action> {
+      Overload{[](const Interface::ByPassRoute&) -> std::optional<Action> {
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
                },
-               [](const Interface::PolicyRule::DiscardRoute&) -> std::optional<Action> {
+               [](const Interface::DiscardRoute&) -> std::optional<Action> {
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Discard{}));
                },
-               [](const Interface::PolicyRule::SplitRoute&) -> std::optional<Action> {
+               [](const Interface::SplitRoute&) -> std::optional<Action> {
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
                },
-               [](const Interface::PolicyRule::DnsForwardRoute& route) -> std::optional<Action> {
+               [](const Interface::DnsForwardRoute& route) -> std::optional<Action> {
                  if (auto listener = route.Listener.lock()) {
                    return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::DnsForward{listener}));
                  }
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
                },
-               [](const Interface::PolicyRule::EndpointRoute& route) -> std::optional<Action> {
+               [](const Interface::EndpointRoute& route) -> std::optional<Action> {
                  if (auto session = route.Endpoint.lock()) {
                    return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::RouteVia{session}));
                  }

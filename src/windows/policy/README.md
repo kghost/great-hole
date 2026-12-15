@@ -108,7 +108,7 @@ A policy rule is defined by the following schema:
   - The policy engine service runs inside the elevated Tauri host process (since WinDivert and process-tracking APIs require Administrator privileges).
   - The UI must communicate rules and launch commands over Tauri's IPC bridge.
 - **Reliability & Fail-Safe**:
-  - If the policy engine service crashes, the data plane must fall back to Bypass (`PolicyRule::ByPassRoute`) rather than freezing all network operations.
+  - If the policy engine service crashes, the data plane must fall back to Bypass (`ByPassRoute`) rather than freezing all network operations.
 
 ---
 
@@ -118,13 +118,13 @@ The `PolicyEngine` is implemented as a `ServiceBase` subclass and exposes the fo
 
 - `Start()` / `Stop()`: Standard `ServiceBase` service controls. Starting `PolicyEngine` automatically initializes and launches both the `ProcessTreeTracker` (ETW session) and `WinDivertFlowSniffer` sub-services.
 - `ClearPathRegistry()`: Clears all registered path routing rules.
-- `AddPathPolicy(const std::string& path, const PolicyRule& policy)`: Registers a routing policy for a specific executable path.
+- `AddPathPolicy(const std::string& path, const ProcessPolicy& policy)`: Registers a routing policy for a specific executable path.
 - `RemovePathPolicy(const std::string& path)`: Removes the registered policy for the given executable path.
 - `GetAllPolicies()`: Returns a map of all registered path-based policy rules.
-- `AddPidPolicy(DWORD pid, const PolicyRule& policy)`: Registers a dynamic policy rule for a running process.
-- `LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine, const PolicyRule& policy)`: Spawns a non-privileged process suspended, registers its process ID and rule with the trackers, and resumes the thread to guarantee atomic, leak-free routing.
+- `AddPidPolicy(DWORD pid, const ProcessPolicy& policy)`: Registers a dynamic policy rule for a running process.
+- `LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine, const ProcessPolicy& policy)`: Spawns a non-privileged process suspended, registers its process ID and rule with the trackers, and resumes the thread to guarantee atomic, leak-free routing.
 
-Unmatched flows and processes always fall back to `PolicyRule::ByPassRoute`.
+Unmatched flows and processes always fall back to `ByPassRoute`.
 
 ---
 
@@ -132,4 +132,4 @@ Unmatched flows and processes always fall back to `PolicyRule::ByPassRoute`.
 
 To guarantee deterministic behavior and optimize tree resolution speed:
 * **No Colliding Policies**: You must never register multiple conflicting policies within the same process tree hierarchy. Registering competing policies on ancestor and descendant processes is undefined behavior.
-* **Subtree Dominance**: A policy configured with `Scope = PolicyScope::ProcessSubtree` dominates the entire process tree. Descendant processes always inherit the parent's subtree policy and cannot be overridden by conflicting sub-policies. Overriding a subtree policy is only supported via a bypass policy with subtree scope.
+* **Subtree Dominance**: A policy configured with `Scope = ProcessPolicy::PolicyScope::ProcessSubtree` dominates the entire process tree. Descendant processes always inherit the parent's subtree policy and cannot be overridden by conflicting sub-policies. Overriding a subtree policy is only supported via a bypass policy with subtree scope.

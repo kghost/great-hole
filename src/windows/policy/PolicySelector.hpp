@@ -27,7 +27,7 @@ public:
   auto GetFlowTracker() -> FlowTracker& { return _FlowTracker; }
 
   [[nodiscard]] auto ResolvePolicy(const ConnectionTracker::ConnectionKey& key)
-      -> Interface::PolicyRule::RoutingAction override;
+      -> Interface::RoutingAction override;
 
 private:
   FlowTracker _FlowTracker;

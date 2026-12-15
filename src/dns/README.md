@@ -164,7 +164,7 @@ for (const auto& [name, upstream] : config.Upstreams) {
   // name: std::string
   // upstream.ServerEndpoints: std::vector<gh::Interface::DnsEndpoint>
   // upstream.LocalPort: uint16_t (bound ephemeral UDP source port)
-  // upstream.Action: gh::Interface::PolicyRule::RoutingAction (defaults to ByPassRoute)
+  // upstream.Action: gh::Interface::RoutingAction (defaults to ByPassRoute)
 }
 
 // 3. Default route and domain routing rules

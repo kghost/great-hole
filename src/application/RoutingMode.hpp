@@ -33,7 +33,7 @@ public:
   auto operator=(VpnPolicyResolverCallback&&) -> VpnPolicyResolverCallback& = delete;
 
   [[nodiscard]] virtual auto ResolvePolicy(const ConnectionTracker::ConnectionKey& key)
-      -> Interface::PolicyRule::RoutingAction = 0;
+      -> Interface::RoutingAction = 0;
 };
 
 class RoutingMode {
@@ -108,9 +108,9 @@ public:
 protected:
   static auto ResolvePolicyAction(VpnPolicyResolverCallback& policyResolver,
                                   const ConnectionTracker::ConnectionKey& key)
-      -> Interface::PolicyRule::RoutingAction {
+      -> Interface::RoutingAction {
     auto action = policyResolver.ResolvePolicy(key);
-    if (const auto* splitRoute = std::get_if<Interface::PolicyRule::SplitRoute>(&action)) {
+    if (const auto* splitRoute = std::get_if<Interface::SplitRoute>(&action)) {
       action = SplitRule::ResolveRoute(*splitRoute, key);
     }
     return action;

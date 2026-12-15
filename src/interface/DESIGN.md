@@ -30,8 +30,8 @@ flowchart TD
 
 | File                       | Responsibility                                                                                                                                                                                       |
 | :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `InterfaceCommonTypes.hpp` | Platform-neutral vocabulary types, enums, stats, policy rules, DNS forwarder configs, and callback interfaces (`gh::Interface`).                                                                     |
-| `InterfaceWin32.hpp`       | Windows-only data structures and the `PlatformInterfaceWin32` abstract interface. Included conditionally by `Interface.hpp` under `#if defined(_WIN32)`.                                             |
+| `InterfaceCommonTypes.hpp` | Platform-neutral vocabulary types, enums, stats, routing actions, DNS forwarder configs, and callback interfaces (`gh::Interface`).                                                                  |
+| `InterfaceWin32.hpp`       | Windows-only data structures (`AddressTypes`, `InterfaceAddress`, `ProcessPolicy`, etc.) and the `PlatformInterfaceWin32` abstract interface. Included conditionally by `Interface.hpp` under `#if defined(_WIN32)`. |
 | `InterfaceAndroid.hpp`     | Android-only `FlowPolicyResolver` callback interface and `PlatformInterfaceAndroid` abstract interface. Included conditionally by `Interface.hpp` under `#if defined(__ANDROID__)`.                  |
 | `Interface.hpp`            | Defines `GREAT_HOLE_INTERFACE_API`, declares `PlatformInterface` (inheriting `PlatformInterfaceWin32` on `_WIN32` and `PlatformInterfaceAndroid` on `__ANDROID__`), and declares `CreatePlatform()`. |
 | `Version.h.in`             | CMake template generating `${CMAKE_CURRENT_BINARY_DIR}/Version.h` with `constexpr const char* kVersion`.                                                                                             |
@@ -63,7 +63,7 @@ class PlatformInterface
 ### Opaque `std::weak_ptr` Handles
 
 - `VpnEndpoint = std::weak_ptr<gh::VpnClientSession>`
-- `PolicyRule::SplitRoute::Rules = std::weak_ptr<gh::SplitRule>`
+- `SplitRoute::Rules = std::weak_ptr<gh::SplitRule>`
 
 Using `std::weak_ptr` instead of raw pointers or `std::shared_ptr` ensures:
 
@@ -72,8 +72,8 @@ Using `std::weak_ptr` instead of raw pointers or `std::shared_ptr` ensures:
 
 ### Algebraic Types & Zero-Copy Views
 
-- **`std::variant`** models closed sum types (`IpAddress`, `PolicyRule::RoutingAction`, `DnsForwarderCallbacks::DnsQueryResult`), enabling exhaustive `std::visit` dispatch inside `application`, `dns`, and `windows/policy`.
-- **`AddressTypes` concept** (`std::same_as<T, Ip4Address> || std::same_as<T, Ip6Address>`) constrains generic address wrappers (`InterfaceAddress<T>`, `DnsInfo<T>`, `IpInterfaceInfo<T>`) to valid IP versions at compile time.
+- **`std::variant`** models closed sum types (`IpAddress`, `RoutingAction`, `DnsForwarderCallbacks::DnsQueryResult`), enabling exhaustive `std::visit` dispatch inside `application`, `dns`, and `windows/policy`.
+- **`AddressTypes` concept** (`std::same_as<T, Ip4Address> || std::same_as<T, Ip6Address>`, in `InterfaceWin32.hpp`) constrains generic Windows address wrappers (`InterfaceAddress<T>`, `DnsInfo<T>`, `IpInterfaceInfo<T>`) to valid IP versions at compile time.
 - **Defaulted `<=>`** on `Ip4Address`, `Ip6Address`, `InterfaceAddress`, `DnsEndpoint`, and `DnsInfo` enables direct use in ordered containers (such as `std::set<InterfaceAddress<AddressType>>`) and equality diffing in `InterfaceMonitor`.
 - **`std::span`** is used in `StartVpnWinDivert(...)`, `StartVpnWithFd(...)`, and `DnsForwarderCallbacks::OnDnsQueryResult(...)` to avoid unnecessary heap allocations across call boundaries.
 

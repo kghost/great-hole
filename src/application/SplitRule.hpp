@@ -15,7 +15,7 @@ namespace gh {
 
 class SplitRule {
 public:
-  using RoutingAction = Interface::PolicyRule::RoutingAction;
+  using RoutingAction = Interface::RoutingAction;
 
   class Callback {
   public:
@@ -58,21 +58,21 @@ public:
   [[nodiscard]] auto Resolve(const ConnectionTracker::ConnectionKey& key) const -> RoutingAction {
     for (const auto& callbackRef : _Callbacks) {
       if (auto action = callbackRef.get().Resolve(key); action.has_value()) {
-        if (std::holds_alternative<Interface::PolicyRule::SplitRoute>(action.value())) {
-          return Interface::PolicyRule::ByPassRoute{};
+        if (std::holds_alternative<Interface::SplitRoute>(action.value())) {
+          return Interface::ByPassRoute{};
         }
         return action.value();
       }
     }
-    return Interface::PolicyRule::ByPassRoute{};
+    return Interface::ByPassRoute{};
   }
 
-  [[nodiscard]] static auto ResolveRoute(const Interface::PolicyRule::SplitRoute& route,
+  [[nodiscard]] static auto ResolveRoute(const Interface::SplitRoute& route,
                                          const ConnectionTracker::ConnectionKey& key) -> RoutingAction {
     if (auto rules = route.Rules.lock()) {
       return rules->Resolve(key);
     }
-    return Interface::PolicyRule::ByPassRoute{};
+    return Interface::ByPassRoute{};
   }
 
 private:

@@ -1443,12 +1443,12 @@ TEST(VpnClientTest, LifecycleCallbacksSplitRuleAndGetConnections) {
     auto matched = client->Resolve(matchingUdpKey);
     EXPECT_TRUE(matched.has_value());
     if (matched.has_value()) {
-      EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(matched.value()));
+      EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(matched.value()));
     }
     EXPECT_FALSE(client->Resolve(otherUdpKey).has_value());
 
-    auto splitRoute = Interface::PolicyRule::SplitRoute{.Rules = splitRule};
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(
+    auto splitRoute = Interface::SplitRoute{.Rules = splitRule};
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(
         SplitRule::ResolveRoute(splitRoute, matchingUdpKey)));
 
     // 3. Send a packet and verify GetConnections() reports the tracked entry

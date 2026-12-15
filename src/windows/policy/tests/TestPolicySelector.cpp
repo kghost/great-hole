@@ -34,7 +34,7 @@ TEST_F(TestPolicySelector, OutOfOrder_F_Pr_P) {
   PolicySelector selector(asioExecutor, reg, std::weak_ptr<SplitRule>{});
 
   auto session = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "test-endpoint");
-  PolicyRule endpointRule{.Action = PolicyRule::EndpointRoute{session}, .Scope = PolicyScope::SingleProcess};
+  Interface::ProcessPolicy endpointRule{.Action = Interface::EndpointRoute{session}, .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess};
   reg.AddPathRule("C:\\App\\endpoint.exe", endpointRule);
 
   auto localIp = boost::asio::ip::make_address("127.0.0.1").to_v4();
@@ -55,9 +55,9 @@ TEST_F(TestPolicySelector, OutOfOrder_F_Pr_P) {
     auto resolved = selector.ResolvePolicy(key);
 
     // Verification
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::EndpointRoute>(resolved));
-    if (std::holds_alternative<Interface::PolicyRule::EndpointRoute>(resolved)) {
-      EXPECT_EQ(std::get<Interface::PolicyRule::EndpointRoute>(resolved).Endpoint.lock(), session);
+    EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(resolved));
+    if (std::holds_alternative<Interface::EndpointRoute>(resolved)) {
+      EXPECT_EQ(std::get<Interface::EndpointRoute>(resolved).Endpoint.lock(), session);
     }
 
     testDone = true;
@@ -97,7 +97,7 @@ TEST_F(TestPolicySelector, UnmatchedProcessDefaultsToBypass) {
     auto resolved = selector.ResolvePolicy(key);
 
     // Verification
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(resolved));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolved));
 
     testDone = true;
     co_return;
@@ -126,7 +126,7 @@ TEST_F(TestPolicySelector, UnmappedFlowDefaultsToBypass) {
   bool testDone = false;
   manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
     auto resolved = selector.ResolvePolicy(key);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(resolved));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolved));
 
     testDone = true;
     co_return;
@@ -141,11 +141,11 @@ namespace {
 
 class MockSplitCallback : public SplitRule::Callback {
 public:
-  MockSplitCallback(uint16_t matchPort, Interface::PolicyRule::RoutingAction action)
+  MockSplitCallback(uint16_t matchPort, Interface::RoutingAction action)
       : _MatchPort(matchPort), _Action(std::move(action)) {}
 
   [[nodiscard]] auto Resolve(const ConnectionTracker::ConnectionKey& key) const
-      -> std::optional<Interface::PolicyRule::RoutingAction> override {
+      -> std::optional<Interface::RoutingAction> override {
     if (const auto* udp4 = std::get_if<ConnectionTracker::Ip4UdpKey>(&key)) {
       if (udp4->LocalPort == _MatchPort) {
         return _Action;
@@ -160,7 +160,7 @@ public:
 
 private:
   uint16_t _MatchPort;
-  Interface::PolicyRule::RoutingAction _Action;
+  Interface::RoutingAction _Action;
 };
 
 } // namespace
@@ -176,15 +176,15 @@ TEST_F(TestPolicySelector, SplitRouteResolvesTunnelAndDnsCallbacksAndFallsBackTo
   PolicySelector selector(asioExecutor, reg, splitRule);
 
   auto session = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "vpn-dns-endpoint");
-  MockSplitCallback tunnelCallback(40000, PolicyRule::ByPassRoute{});
-  MockSplitCallback dnsEndpointCallback(50001, PolicyRule::EndpointRoute{session});
-  MockSplitCallback dnsDiscardCallback(50002, PolicyRule::DiscardRoute{});
+  MockSplitCallback tunnelCallback(40000, Interface::ByPassRoute{});
+  MockSplitCallback dnsEndpointCallback(50001, Interface::EndpointRoute{session});
+  MockSplitCallback dnsDiscardCallback(50002, Interface::DiscardRoute{});
 
   splitRule->AddCallback(tunnelCallback);
   splitRule->AddCallback(dnsEndpointCallback);
   splitRule->AddCallback(dnsDiscardCallback);
 
-  PolicyRule vpnRule{.Action = PolicyRule::SplitRoute{.Rules = splitRule}, .Scope = PolicyScope::ProcessSubtree};
+  Interface::ProcessPolicy vpnRule{.Action = Interface::SplitRoute{.Rules = splitRule}, .Scope = Interface::ProcessPolicy::PolicyScope::ProcessSubtree};
   reg.AddPathRule("C:\\App\\vpn.exe", vpnRule);
 
   auto localIp = boost::asio::ip::make_address("127.0.0.1").to_v4();
@@ -200,16 +200,16 @@ TEST_F(TestPolicySelector, SplitRouteResolvesTunnelAndDnsCallbacksAndFallsBackTo
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 40000, .RemotePort = 8443};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(tunnelKey).value(), node.ProcessId);
     auto resolvedTunnel = selector.ResolvePolicy(tunnelKey);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(resolvedTunnel));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolvedTunnel));
 
     // 2. DNS upstream port 50001 -> EndpointRoute
     ConnectionTracker::Ip4UdpKey dnsKey1{
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 50001, .RemotePort = 53};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dnsKey1).value(), node.ProcessId);
     auto resolvedDns1 = selector.ResolvePolicy(dnsKey1);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::EndpointRoute>(resolvedDns1));
-    if (std::holds_alternative<Interface::PolicyRule::EndpointRoute>(resolvedDns1)) {
-      EXPECT_EQ(std::get<Interface::PolicyRule::EndpointRoute>(resolvedDns1).Endpoint.lock(), session);
+    EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(resolvedDns1));
+    if (std::holds_alternative<Interface::EndpointRoute>(resolvedDns1)) {
+      EXPECT_EQ(std::get<Interface::EndpointRoute>(resolvedDns1).Endpoint.lock(), session);
     }
 
     // 3. DNS upstream port 50002 -> DiscardRoute
@@ -217,7 +217,7 @@ TEST_F(TestPolicySelector, SplitRouteResolvesTunnelAndDnsCallbacksAndFallsBackTo
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 50002, .RemotePort = 53};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dnsKey2).value(), node.ProcessId);
     auto resolvedDns2 = selector.ResolvePolicy(dnsKey2);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DiscardRoute>(resolvedDns2));
+    EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(resolvedDns2));
 
     // 4. Unmatched UDP port -> fallback ByPassRoute
     ConnectionTracker::Ip4UdpKey otherUdpKey{
@@ -225,19 +225,19 @@ TEST_F(TestPolicySelector, SplitRouteResolvesTunnelAndDnsCallbacksAndFallsBackTo
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(otherUdpKey).value(),
                                                          node.ProcessId);
     auto resolvedOtherUdp = selector.ResolvePolicy(otherUdpKey);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(resolvedOtherUdp));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolvedOtherUdp));
 
     // 5. TCP connection on same port 50001 -> fallback ByPassRoute (since only UDP ports match)
     ConnectionTracker::Ip4TcpKey tcpKey{
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 50001, .RemotePort = 443};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(tcpKey).value(), node.ProcessId);
     auto resolvedTcp = selector.ResolvePolicy(tcpKey);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(resolvedTcp));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolvedTcp));
 
     // 6. After removing dnsEndpointCallback, port 50001 falls back to ByPassRoute
     splitRule->RemoveCallback(dnsEndpointCallback);
     auto resolvedAfterRemove = selector.ResolvePolicy(dnsKey1);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(resolvedAfterRemove));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolvedAfterRemove));
 
     testDone = true;
     co_return;
@@ -251,14 +251,14 @@ TEST_F(TestPolicySelector, SplitRouteResolvesTunnelAndDnsCallbacksAndFallsBackTo
 TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
   class MockDnsCacheCallback : public SplitRule::Callback {
   public:
-    MockDnsCacheCallback(std::weak_ptr<DnsPacketEndpoint> listener, Interface::PolicyRule::RoutingAction dohAction)
+    MockDnsCacheCallback(std::weak_ptr<DnsPacketEndpoint> listener, Interface::RoutingAction dohAction)
         : _Listener(std::move(listener)), _DohAction(std::move(dohAction)) {}
 
     [[nodiscard]] auto Resolve(const ConnectionTracker::ConnectionKey& key) const
-        -> std::optional<Interface::PolicyRule::RoutingAction> override {
+        -> std::optional<Interface::RoutingAction> override {
       if (const auto* udp = std::get_if<ConnectionTracker::Ip4UdpKey>(&key)) {
         if (udp->RemotePort == 53) {
-          return Interface::PolicyRule::DnsForwardRoute{.Listener = _Listener};
+          return Interface::DnsForwardRoute{.Listener = _Listener};
         }
         if (udp->RemotePort == 443) {
           return _DohAction;
@@ -273,7 +273,7 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
 
   private:
     std::weak_ptr<DnsPacketEndpoint> _Listener;
-    Interface::PolicyRule::RoutingAction _DohAction;
+    Interface::RoutingAction _DohAction;
   };
 
   boost::asio::io_context ioContext;
@@ -288,7 +288,7 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
       listenerSentinel, reinterpret_cast<DnsPacketEndpoint*>(listenerSentinel.get()));
   auto session = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "vpn-doh-endpoint");
 
-  MockDnsCacheCallback dnsCallback(dnsListener, PolicyRule::EndpointRoute{session});
+  MockDnsCacheCallback dnsCallback(dnsListener, Interface::EndpointRoute{session});
   dnsCacheSplitRule->AddCallback(dnsCallback);
 
   PolicyRegistry reg;
@@ -305,7 +305,7 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
         selector.GetProcessTreeTracker().AddProcess(3001, 0, dnsCachePid, "C:\\Windows\\System32\\svchost.exe");
     auto regRes = selector.GetProcessTreeTracker().RegisterProcessPolicy(
         node.ProcessSequence,
-        PolicyRule{.Action = PolicyRule::SplitRoute{.Rules = dnsCacheSplitRule}, .Scope = PolicyScope::SingleProcess});
+        Interface::ProcessPolicy{.Action = Interface::SplitRoute{.Rules = dnsCacheSplitRule}, .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess});
     EXPECT_TRUE(regRes.has_value());
 
     // 1. UDP:53 -> DnsForwardRoute
@@ -313,9 +313,9 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 51000, .RemotePort = 53};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dnsKey).value(), node.ProcessId);
     auto resolvedDns = selector.ResolvePolicy(dnsKey);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::DnsForwardRoute>(resolvedDns));
-    if (std::holds_alternative<Interface::PolicyRule::DnsForwardRoute>(resolvedDns)) {
-      EXPECT_EQ(std::get<Interface::PolicyRule::DnsForwardRoute>(resolvedDns).Listener.lock(), dnsListener);
+    EXPECT_TRUE(std::holds_alternative<Interface::DnsForwardRoute>(resolvedDns));
+    if (std::holds_alternative<Interface::DnsForwardRoute>(resolvedDns)) {
+      EXPECT_EQ(std::get<Interface::DnsForwardRoute>(resolvedDns).Listener.lock(), dnsListener);
     }
 
     // 2. TCP:443 (DoH) -> EndpointRoute
@@ -324,9 +324,9 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dohTcpKey).value(),
                                                          node.ProcessId);
     auto resolvedDohTcp = selector.ResolvePolicy(dohTcpKey);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::EndpointRoute>(resolvedDohTcp));
-    if (std::holds_alternative<Interface::PolicyRule::EndpointRoute>(resolvedDohTcp)) {
-      EXPECT_EQ(std::get<Interface::PolicyRule::EndpointRoute>(resolvedDohTcp).Endpoint.lock(), session);
+    EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(resolvedDohTcp));
+    if (std::holds_alternative<Interface::EndpointRoute>(resolvedDohTcp)) {
+      EXPECT_EQ(std::get<Interface::EndpointRoute>(resolvedDohTcp).Endpoint.lock(), session);
     }
 
     // 3. UDP:443 (DoH/QUIC) -> EndpointRoute
@@ -335,14 +335,14 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dohUdpKey).value(),
                                                          node.ProcessId);
     auto resolvedDohUdp = selector.ResolvePolicy(dohUdpKey);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::EndpointRoute>(resolvedDohUdp));
+    EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(resolvedDohUdp));
 
     // 4. Other port -> ByPassRoute
     ConnectionTracker::Ip4UdpKey otherKey{
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 51003, .RemotePort = 123};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(otherKey).value(), node.ProcessId);
     auto resolvedOther = selector.ResolvePolicy(otherKey);
-    EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(resolvedOther));
+    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolvedOther));
 
     testDone = true;
     co_return;

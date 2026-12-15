@@ -98,7 +98,7 @@ The `ProcessTreeTracker` maintains the active Windows process tree and evaluates
   - Subscribes to the `Microsoft-Windows-Kernel-Process` provider (GUID `{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716}`).
   - **Process Start (Event ID 1)**: Adds a new node containing the process path (preferring `GetProcessPath` via `OpenProcess`, falling back to ETW `ImageName` on v3+ events if the handle cannot be opened), `ProcessSequence`, parent `ProcessSequence`, and `ProcessId`.
   - **Process Stop (Event ID 2)**: Purges the node by sequence.
-  - **On-Demand Query**: If `GetAction(pid)` is called for a process not yet in `_ProcessIdMap`, `ProcessTreeTracker` inspects the process (and parent ancestor chain if missing) via `WithProcessHandle` (`OpenProcess`), builds the parent ancestor chain (falling back to `parentSeq = 0` if an ancestor has exited or cannot be opened), adds them to `_ProcessMap` and `_ProcessIdMap`, and evaluates policies on demand. Returns `std::nullopt` if the process cannot be found or has no matching policy (`PolicySelector` then falls back to `PolicyRule::ByPassRoute{}`).
+  - **On-Demand Query**: If `GetAction(pid)` is called for a process not yet in `_ProcessIdMap`, `ProcessTreeTracker` inspects the process (and parent ancestor chain if missing) via `WithProcessHandle` (`OpenProcess`), builds the parent ancestor chain (falling back to `parentSeq = 0` if an ancestor has exited or cannot be opened), adds them to `_ProcessMap` and `_ProcessIdMap`, and evaluates policies on demand. Returns `std::nullopt` if the process cannot be found or has no matching policy (`PolicySelector` then falls back to `ByPassRoute{}`).
 - **PID Recycling Protection**:
   - > [!IMPORTANT]
     > PIDs are recycled rapidly by Windows. Nodes in `_ProcessMap` are keyed by 64-bit monotonically increasing `ProcessSequence` numbers. A secondary map `_ProcessIdMap` (`std::map<Interface::ProcessId, std::reference_wrapper<ProcessNode>>`) maintains the current active mapping from PID to `ProcessNode`. `AddProcess` updates `_ProcessIdMap` via `insert_or_assign`, and `RemoveProcess` conditionally erases from `_ProcessIdMap` only if the mapping matches the sequence being removed.
@@ -106,19 +106,19 @@ The `ProcessTreeTracker` maintains the active Windows process tree and evaluates
 ### 3.3. Policy Registry (`gh::policy::PolicyRegistry`)
 The `PolicyRegistry` stores user-defined rules.
 - **Path Rules**: Maps normalized executable paths or wildcards (e.g. `C:\Program Files\Git\bin\git.exe` or `*/git.exe`) to a routing action (`ByPassRoute`, `EndpointRoute`).
-- **Fallback Behavior**: Unmatched processes and flows always fall back to `PolicyRule::ByPassRoute`.
+- **Fallback Behavior**: Unmatched processes and flows always fall back to `ByPassRoute`.
 
 ### 3.4. Policy Selector (`gh::policy::PolicySelector`) & `SplitRule` (`gh::SplitRule`)
 The `PolicySelector` implements the `VpnPolicyResolverCallback` interface and coordinates policy resolution:
 1. It queries `FlowTracker` for the `ProcessId` of the connection key.
 2. If the PID is found, it queries `ProcessTreeTracker` for the policy associated with that PID.
-3. For the VPN software process itself (`_CurrentProcess`), `ProcessTreeTracker` registers `PolicyRule::SplitRoute` (`PolicyScope::ProcessSubtree`) holding a `std::weak_ptr<SplitRule>` (named `"Vpn"`).
-4. For the Windows `Dnscache` service (`_DnsCacheProcess`), `PolicyEngine` runs `gh::windows::network::DnsCacheServiceMonitor` and updates `ProcessTreeTracker::SetDnsCacheProcess(seq)` on startup and whenever the `Dnscache` PID changes. `ProcessTreeTracker` binds `PolicyRule::SplitRoute` (`PolicyScope::SingleProcess`, holding `_DnsCacheSplitRule` named `"DnsCache"`) to `_DnsCacheProcess` (both immediately if already tracked and on `EvaluatePolicyLocked` if SCM notifies before ETW), protecting it from path-rule or user-policy overwrites.
+3. For the VPN software process itself (`_CurrentProcess`), `ProcessTreeTracker` registers `SplitRoute` (`ProcessPolicy::PolicyScope::ProcessSubtree`) holding a `std::weak_ptr<SplitRule>` (named `"Vpn"`).
+4. For the Windows `Dnscache` service (`_DnsCacheProcess`), `PolicyEngine` runs `gh::windows::network::DnsCacheServiceMonitor` and updates `ProcessTreeTracker::SetDnsCacheProcess(seq)` on startup and whenever the `Dnscache` PID changes. `ProcessTreeTracker` binds `SplitRoute` (`ProcessPolicy::PolicyScope::SingleProcess`, holding `_DnsCacheSplitRule` named `"DnsCache"`) to `_DnsCacheProcess` (both immediately if already tracked and on `EvaluatePolicyLocked` if SCM notifies before ETW), protecting it from path-rule or user-policy overwrites.
    - *First-packet race after restart*: Because SCM notifications are asynchronous, if a restarted `Dnscache` emits a DNS packet before `DnsCacheServiceMonitor`'s notification is processed on the Boost.Asio thread, that initial flow falls back to `ByPassRoute{}`. To mitigate stale cache entries from that window without adding synchronous SCM RPCs to the `GetAction()` hot path, `PolicyEngine::UpdateDnsCachePid()` flushes the Windows DNS cache (`DnsCacheServiceMonitor::TryFlushWindowsDnsCache()`) immediately after binding the new `ProcessSequence`.
 5. `SplitRule` (in `src/application/SplitRule.hpp`) stores an immutable rule name (`GetName()`) and defines a pure virtual `SplitRule::Callback` interface (`Resolve(const ConnectionTracker::ConnectionKey& key)`) implemented by `VpnClient` and `DnsForwarder`:
-   - `VpnClient` registers itself on `Start()` to resolve the tunnel `UdpDynMux` local UDP port to `PolicyRule::ByPassRoute{}`.
+   - `VpnClient` registers itself on `Start()` to resolve the tunnel `UdpDynMux` local UDP port to `ByPassRoute{}`.
    - `DnsForwarder` registers itself on `DoStart()` to resolve each `DnsUpstream`'s bound local UDP port to its configured `DnsUpstreamConfiguration::Action`.
-   - Any other UDP port or non-UDP connection originating from the VPN process falls back to `PolicyRule::ByPassRoute{}`.
+   - Any other UDP port or non-UDP connection originating from the VPN process falls back to `ByPassRoute{}`.
 
 ---
 
@@ -153,38 +153,42 @@ Since WinDivert and ETW events are asynchronous, they can arrive in any order, l
 Below are the header sketches of the core policy components.
 
 ```cpp
-namespace gh::policy {
+namespace gh::Interface {
 
-enum class PolicyScope : std::uint8_t {
-    SingleProcess,
-    ProcessSubtree
+struct ByPassRoute {};
+struct DiscardRoute {};
+struct EndpointRoute {
+    std::weak_ptr<VpnClientSession> Endpoint;
+};
+struct SplitRoute {
+    std::weak_ptr<SplitRule> Rules;
+};
+struct DnsForwardRoute {
+    std::weak_ptr<DnsPacketEndpoint> Listener;
 };
 
-struct PolicyRule {
-    struct ByPassRoute {};
-    struct DiscardRoute {};
-    struct EndpointRoute {
-        std::weak_ptr<VpnClientSession> Endpoint;
-    };
-    struct SplitRoute {
-        std::weak_ptr<SplitRule> Rules;
-    };
-    struct DnsForwardRoute {
-        std::weak_ptr<DnsPacketEndpoint> Listener;
-    };
+using RoutingAction = std::variant<ByPassRoute, DiscardRoute, EndpointRoute, SplitRoute, DnsForwardRoute>;
 
-    using RoutingAction = std::variant<ByPassRoute, DiscardRoute, EndpointRoute, SplitRoute, DnsForwardRoute>;
+struct ProcessPolicy {
+    enum class PolicyScope : std::uint8_t {
+        SingleProcess,
+        ProcessSubtree
+    };
 
     RoutingAction Action;
     PolicyScope Scope = PolicyScope::SingleProcess;
 };
+
+} // namespace gh::Interface
+
+namespace gh::policy {
 
 struct ProcessNode {
     Interface::ProcessSequence ProcessSequence{0};
     std::optional<Interface::ProcessSequence> ParentProcessSequence{0};
     Interface::ProcessId ProcessId{0};
     std::optional<std::string> ExecutablePath;
-    std::optional<PolicyRule> Policy;
+    std::optional<Interface::ProcessPolicy> Policy;
     std::set<Interface::ProcessSequence> Children;
 };
 
@@ -197,15 +201,15 @@ public:
     auto DoWork() -> Omni::Fiber::Coroutine<void> override;
     auto DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> override;
 
-    auto RegisterProcessPolicy(Interface::ProcessSequence process, const PolicyRule& rule)
+    auto RegisterProcessPolicy(Interface::ProcessSequence process, const Interface::ProcessPolicy& rule)
         -> std::expected<void, std::string>;
     auto LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                          const PolicyRule& policy) -> std::expected<Interface::ProcessSequence, std::string>;
-    void ApplyPathRule(const std::string& imagePath, const PolicyRule& rule);
+                          const Interface::ProcessPolicy& policy) -> std::expected<Interface::ProcessSequence, std::string>;
+    void ApplyPathRule(const std::string& imagePath, const Interface::ProcessPolicy& rule);
     auto AddProcess(Interface::ProcessSequence process, Interface::ProcessSequence parentSeq, Interface::ProcessId pid,
                     std::optional<std::string> path) -> const ProcessNode&;
     void RemoveProcess(Interface::ProcessSequence process);
-    auto GetAction(Interface::ProcessId process) -> std::optional<PolicyRule::RoutingAction>;
+    auto GetAction(Interface::ProcessId process) -> std::optional<Interface::RoutingAction>;
     auto GetProcessTree() const -> std::vector<Interface::ProcessInfo>;
 
 private:
@@ -251,6 +255,6 @@ To ensure leak-free atomic startup of applications under a specific policy:
 1. The Rust Tauri layer calls FFI `desktophole_launch_with_policy`.
 2. The C++ engine executes `CreateProcessW` with the `CREATE_SUSPENDED` flag.
 3. This creates the process container in the kernel and returns its `dwProcessId`, but does not execute any instructions.
-4. The C++ engine immediately registers the `dwProcessId` in the `ProcessTreeTracker` with the requested `PolicyRule` and scope (calling `AddProcess` and `RegisterPidPolicy`).
+4. The C++ engine immediately registers the `dwProcessId` in the `ProcessTreeTracker` with the requested `ProcessPolicy` and scope (calling `AddProcess` and `RegisterPidPolicy`).
 5. The engine calls `ResumeThread` on the process's primary thread.
 6. The process runs. The very first packet/flow it issues will be captured by WinDivert, resolved to the new PID, and successfully routed via the pre-registered policy.

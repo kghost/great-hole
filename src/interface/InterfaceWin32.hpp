@@ -1,5 +1,6 @@
 #pragma once
 
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -13,6 +14,16 @@
 #include "InterfaceCommonTypes.hpp"
 
 namespace gh::Interface {
+
+template <typename T>
+concept AddressTypes = (std::same_as<T, Ip4Address> || std::same_as<T, Ip6Address>);
+
+template <AddressTypes AddressType> struct InterfaceAddress {
+  AddressType Address;
+  uint8_t PrefixLength;
+
+  auto operator<=>(const InterfaceAddress&) const = default;
+};
 
 struct IpInterfaceCommon {
   uint32_t NlMtu{0};
@@ -46,6 +57,13 @@ struct InterfaceInfo {
 using ProcessId = uint32_t;
 using ProcessSequence = uint64_t;
 
+struct ProcessPolicy {
+  enum class PolicyScope : std::uint8_t { SingleProcess, ProcessSubtree };
+
+  RoutingAction Action;
+  PolicyScope Scope = PolicyScope::SingleProcess;
+};
+
 struct FlowInfo {
   std::string Protocol;
   std::string LocalAddress;
@@ -57,7 +75,7 @@ struct ProcessInfo {
   ProcessSequence Process{0};
   std::optional<ProcessSequence> ParentProcess{0};
   ProcessId InfoProcessId{0};
-  std::optional<PolicyRule> Policy;
+  std::optional<ProcessPolicy> Policy;
 };
 
 enum class ServiceState : uint8_t {
@@ -111,13 +129,13 @@ public:
 
   // Policy Interface
   virtual void ClearPathRegistry() = 0;
-  virtual void AddPathPolicy(const std::string& path, const PolicyRule& policy) = 0;
+  virtual void AddPathPolicy(const std::string& path, const ProcessPolicy& policy) = 0;
   virtual void RemovePathPolicy(const std::string& path) = 0;
-  virtual auto GetAllPolicies() -> std::unordered_map<std::string, PolicyRule> = 0;
-  virtual auto AddProcessPolicy(ProcessSequence process, const PolicyRule& policy)
+  virtual auto GetAllPolicies() -> std::unordered_map<std::string, ProcessPolicy> = 0;
+  virtual auto AddProcessPolicy(ProcessSequence process, const ProcessPolicy& policy)
       -> std::expected<void, std::string> = 0;
   virtual auto LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                                const PolicyRule& policy) -> std::expected<ProcessSequence, std::string> = 0;
+                                const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string> = 0;
   virtual auto GetFlows() -> std::vector<FlowInfo> = 0;
   virtual auto GetConnections() -> std::vector<TrackedConnectionInfo> = 0;
   virtual auto GetProcessTree() -> std::vector<ProcessInfo> = 0;

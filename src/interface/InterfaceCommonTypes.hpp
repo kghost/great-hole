@@ -31,15 +31,6 @@ struct Ip6Address {
   auto operator<=>(const Ip6Address&) const = default;
 };
 using IpAddress = std::variant<Ip4Address, Ip6Address>;
-template <typename T>
-concept AddressTypes = (std::same_as<T, Ip4Address> || std::same_as<T, Ip6Address>);
-
-template <AddressTypes AddressType> struct InterfaceAddress {
-  AddressType Address;
-  uint8_t PrefixLength;
-
-  auto operator<=>(const InterfaceAddress&) const = default;
-};
 
 enum class LogLevel : std::uint8_t { Trace = 0, Debug = 1, Info = 2, Warning = 3, Error = 4, Fatal = 5, Off = 6 };
 // Lifecycle state for the VPN data plane and individual VpnEndpoints.
@@ -50,7 +41,6 @@ enum class LogLevel : std::uint8_t { Trace = 0, Debug = 1, Info = 2, Warning = 3
 //   Stopped:  Not started (before StartEndpoint, or after StopEndpoint completes).
 //   Failed:   Transient error notification emitted via DataPlaneCallbacks (not a steady GetTrafficStats state).
 enum class TunnelState : std::uint8_t { Starting = 0, Running = 1, Stopping = 2, Stopped = 3, Failed = 4 };
-enum class PolicyScope : std::uint8_t { SingleProcess, ProcessSubtree };
 
 struct TrafficStats {
   uint64_t ForwardBytes{0};
@@ -106,24 +96,19 @@ public:
   virtual void OnEndpointStateChanged(VpnEndpoint endpoint, TunnelState state, const std::string& error) = 0;
 };
 
-struct PolicyRule {
-  struct ByPassRoute {};
-  struct DiscardRoute {};
-  struct EndpointRoute {
-    VpnEndpoint Endpoint;
-  };
-  struct SplitRoute {
-    std::weak_ptr<SplitRule> Rules;
-  };
-  struct DnsForwardRoute {
-    std::weak_ptr<DnsPacketEndpoint> Listener;
-  };
-
-  using RoutingAction = std::variant<ByPassRoute, DiscardRoute, EndpointRoute, SplitRoute, DnsForwardRoute>;
-
-  RoutingAction Action;
-  PolicyScope Scope = PolicyScope::SingleProcess;
+struct ByPassRoute {};
+struct DiscardRoute {};
+struct EndpointRoute {
+  VpnEndpoint Endpoint;
 };
+struct SplitRoute {
+  std::weak_ptr<SplitRule> Rules;
+};
+struct DnsForwardRoute {
+  std::weak_ptr<DnsPacketEndpoint> Listener;
+};
+
+using RoutingAction = std::variant<ByPassRoute, DiscardRoute, EndpointRoute, SplitRoute, DnsForwardRoute>;
 
 struct DnsEndpoint {
   IpAddress Address;
@@ -141,7 +126,7 @@ struct DnsEndpointListenerConfiguration {};
 struct DnsUpstreamConfiguration {
   std::vector<DnsEndpoint> ServerEndpoints;
   uint16_t LocalPort{0};
-  PolicyRule::RoutingAction Action = PolicyRule::ByPassRoute{};
+  RoutingAction Action = ByPassRoute{};
 };
 
 struct DnsForwarderConfiguration {
@@ -149,7 +134,7 @@ struct DnsForwarderConfiguration {
   std::unordered_map<std::string, DnsUpstreamConfiguration> Upstreams;
   std::optional<std::string> DefaultRoute;
   std::unordered_map<std::string, std::string> Routes;
-  PolicyRule::RoutingAction DohAction = PolicyRule::ByPassRoute{};
+  RoutingAction DohAction = ByPassRoute{};
 };
 
 class DnsForwarderCallbacks {

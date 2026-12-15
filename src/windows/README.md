@@ -45,11 +45,11 @@ public:
 
   // Policy Interface
   virtual void ClearPathRegistry() = 0;
-  virtual void AddPathPolicy(const std::string& path, const PolicyRule& policy) = 0;
+  virtual void AddPathPolicy(const std::string& path, const ProcessPolicy& policy) = 0;
   virtual void RemovePathPolicy(const std::string& path) = 0;
-  virtual auto GetAllPolicies() -> std::unordered_map<std::string, PolicyRule> = 0;
-  virtual auto AddProcessPolicy(ProcessSequence process, const PolicyRule& policy) -> std::expected<void, std::string> = 0;
-  virtual auto LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine, const PolicyRule& policy) -> std::expected<ProcessSequence, std::string> = 0;
+  virtual auto GetAllPolicies() -> std::unordered_map<std::string, ProcessPolicy> = 0;
+  virtual auto AddProcessPolicy(ProcessSequence process, const ProcessPolicy& policy) -> std::expected<void, std::string> = 0;
+  virtual auto LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine, const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string> = 0;
   virtual auto GetFlows() -> std::vector<FlowInfo> = 0;
   virtual auto GetConnections() -> std::vector<TrackedConnectionInfo> = 0;
   virtual auto GetProcessTree() -> std::vector<ProcessInfo> = 0;

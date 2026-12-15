@@ -34,7 +34,7 @@ public:
 
   [[nodiscard]] auto GetConfiguration() const -> Interface::DnsForwarderConfiguration;
   [[nodiscard]] auto Resolve(const ConnectionTracker::ConnectionKey& key) const
-      -> std::optional<Interface::PolicyRule::RoutingAction> override;
+      -> std::optional<Interface::RoutingAction> override;
 
 protected:
   auto DoStart() -> Omni::Fiber::Coroutine<ErrorCode> override;
@@ -44,7 +44,7 @@ protected:
 private:
   boost::asio::any_io_executor _Executor;
   std::weak_ptr<SplitRule> _VpnSplitRule;
-  Interface::PolicyRule::RoutingAction _DohAction;
+  Interface::RoutingAction _DohAction;
 
   std::shared_ptr<DnsRouter> _Router;
   std::vector<std::shared_ptr<DnsListenerBase>> _Listeners;

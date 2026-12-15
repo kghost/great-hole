@@ -71,38 +71,38 @@ TEST_F(TestProcessTreeTracker, ProcessTreeInheritance) {
   PolicyRegistry& reg = registry;
 
   auto session99 = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "dummy");
-  PolicyRule subtreeRule{.Action = PolicyRule::EndpointRoute{session99}, .Scope = PolicyScope::ProcessSubtree};
+  Interface::ProcessPolicy subtreeRule{.Action = Interface::EndpointRoute{session99}, .Scope = Interface::ProcessPolicy::PolicyScope::ProcessSubtree};
   reg.AddPathRule("C:\\VSCode\\code.exe", subtreeRule);
 
   const auto& p1000 = tracker.AddProcess(1000, 0, 1000, "C:\\VSCode\\code.exe");
   auto action1000 = tracker.GetAction(p1000.ProcessId);
   ASSERT_TRUE(action1000.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::EndpointRoute>(action1000.value()));
-  EXPECT_EQ(std::get<PolicyRule::EndpointRoute>(action1000.value()).Endpoint.lock(), session99);
+  EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(action1000.value()));
+  EXPECT_EQ(std::get<Interface::EndpointRoute>(action1000.value()).Endpoint.lock(), session99);
 
   const auto& p1001 = tracker.AddProcess(1001, 1000, 1001, "C:\\Windows\\System32\\cmd.exe");
   auto action1001 = tracker.GetAction(p1001.ProcessId);
   ASSERT_TRUE(action1001.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::EndpointRoute>(action1001.value()));
-  EXPECT_EQ(std::get<PolicyRule::EndpointRoute>(action1001.value()).Endpoint.lock(), session99);
+  EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(action1001.value()));
+  EXPECT_EQ(std::get<Interface::EndpointRoute>(action1001.value()).Endpoint.lock(), session99);
 
   const auto& p1002 = tracker.AddProcess(1002, 1001, 1002, "C:\\Git\\bin\\git.exe");
   auto action1002 = tracker.GetAction(p1002.ProcessId);
   ASSERT_TRUE(action1002.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::EndpointRoute>(action1002.value()));
-  EXPECT_EQ(std::get<PolicyRule::EndpointRoute>(action1002.value()).Endpoint.lock(), session99);
+  EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(action1002.value()));
+  EXPECT_EQ(std::get<Interface::EndpointRoute>(action1002.value()).Endpoint.lock(), session99);
 }
 
 TEST_F(TestProcessTreeTracker, ProcessTreeSingleProcessScopeNoInheritance) {
   PolicyRegistry& reg = registry;
 
-  PolicyRule singleRule{.Action = PolicyRule::ByPassRoute{}, .Scope = PolicyScope::SingleProcess};
+  Interface::ProcessPolicy singleRule{.Action = Interface::ByPassRoute{}, .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess};
   reg.AddPathRule("C:\\App\\app.exe", singleRule);
 
   const auto& p2000 = tracker.AddProcess(2000, 0, 2000, "C:\\App\\app.exe");
   auto action2000 = tracker.GetAction(p2000.ProcessId);
   ASSERT_TRUE(action2000.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::ByPassRoute>(action2000.value()));
+  EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(action2000.value()));
 
   tracker.AddProcess(2001, 2000, 2001, "C:\\Windows\\System32\\cmd.exe");
   EXPECT_FALSE(HasPolicy(2001));
@@ -112,7 +112,7 @@ TEST_F(TestProcessTreeTracker, SubtreeParentExitedButNewDescendantSpawns) {
   PolicyRegistry& reg = registry;
 
   auto session42 = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "dummy");
-  PolicyRule subtreeRule{.Action = PolicyRule::EndpointRoute{session42}, .Scope = PolicyScope::ProcessSubtree};
+  Interface::ProcessPolicy subtreeRule{.Action = Interface::EndpointRoute{session42}, .Scope = Interface::ProcessPolicy::PolicyScope::ProcessSubtree};
   reg.AddPathRule("C:\\App\\parent.exe", subtreeRule);
 
   // 1. Parent starts (PID 4000)
@@ -122,7 +122,7 @@ TEST_F(TestProcessTreeTracker, SubtreeParentExitedButNewDescendantSpawns) {
   const auto& p4001 = tracker.AddProcess(4001, 4000, 4001, "C:\\App\\child1.exe");
   auto action4001 = tracker.GetAction(p4001.ProcessId);
   ASSERT_TRUE(action4001.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::EndpointRoute>(action4001.value()));
+  EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(action4001.value()));
 
   // 3. Parent exits (PID 4000 is removed)
   tracker.RemoveProcess(p4000.ProcessSequence);
@@ -131,8 +131,8 @@ TEST_F(TestProcessTreeTracker, SubtreeParentExitedButNewDescendantSpawns) {
   const auto& p4002 = tracker.AddProcess(4002, 4001, 4002, "C:\\App\\child2.exe");
   auto action4002 = tracker.GetAction(p4002.ProcessId);
   ASSERT_TRUE(action4002.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::EndpointRoute>(action4002.value()));
-  EXPECT_EQ(std::get<PolicyRule::EndpointRoute>(action4002.value()).Endpoint.lock(), session42);
+  EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(action4002.value()));
+  EXPECT_EQ(std::get<Interface::EndpointRoute>(action4002.value()).Endpoint.lock(), session42);
 }
 
 TEST_F(TestProcessTreeTracker, ProcessTreePolicyCascading) {
@@ -147,7 +147,7 @@ TEST_F(TestProcessTreeTracker, ProcessTreePolicyCascading) {
 
   // 2. Register subtree policy on parent A
   auto session88 = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "dummy");
-  PolicyRule subtreeRule{.Action = PolicyRule::EndpointRoute{session88}, .Scope = PolicyScope::ProcessSubtree};
+  Interface::ProcessPolicy subtreeRule{.Action = Interface::EndpointRoute{session88}, .Scope = Interface::ProcessPolicy::PolicyScope::ProcessSubtree};
   tracker.RegisterProcessPolicy(p1000.ProcessSequence, subtreeRule);
   RunPending();
 
@@ -157,16 +157,16 @@ TEST_F(TestProcessTreeTracker, ProcessTreePolicyCascading) {
   auto actionC = tracker.GetAction(p1002.ProcessId);
 
   ASSERT_TRUE(actionA.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::EndpointRoute>(actionA.value()));
-  EXPECT_EQ(std::get<PolicyRule::EndpointRoute>(actionA.value()).Endpoint.lock(), session88);
+  EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(actionA.value()));
+  EXPECT_EQ(std::get<Interface::EndpointRoute>(actionA.value()).Endpoint.lock(), session88);
 
   ASSERT_TRUE(actionB.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::EndpointRoute>(actionB.value()));
-  EXPECT_EQ(std::get<PolicyRule::EndpointRoute>(actionB.value()).Endpoint.lock(), session88);
+  EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(actionB.value()));
+  EXPECT_EQ(std::get<Interface::EndpointRoute>(actionB.value()).Endpoint.lock(), session88);
 
   ASSERT_TRUE(actionC.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::EndpointRoute>(actionC.value()));
-  EXPECT_EQ(std::get<PolicyRule::EndpointRoute>(actionC.value()).Endpoint.lock(), session88);
+  EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(actionC.value()));
+  EXPECT_EQ(std::get<Interface::EndpointRoute>(actionC.value()).Endpoint.lock(), session88);
 }
 
 TEST_F(TestProcessTreeTracker, ExposeProcessTree) {
@@ -174,7 +174,7 @@ TEST_F(TestProcessTreeTracker, ExposeProcessTree) {
   const auto& node6001 = tracker.AddProcess(6001, 6000, 6001, "C:\\App\\parent.exe");
 
   auto session = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "dummy");
-  PolicyRule rule{.Action = PolicyRule::EndpointRoute{session}, .Scope = PolicyScope::ProcessSubtree};
+  Interface::ProcessPolicy rule{.Action = Interface::EndpointRoute{session}, .Scope = Interface::ProcessPolicy::PolicyScope::ProcessSubtree};
   tracker.RegisterProcessPolicy(node6000.ProcessSequence, rule);
 
   auto tree = tracker.GetProcessTree();
@@ -188,15 +188,15 @@ TEST_F(TestProcessTreeTracker, ExposeProcessTree) {
       EXPECT_EQ(entry.Process, node6000.ProcessSequence);
       EXPECT_EQ(entry.ParentProcess, 0);
       ASSERT_TRUE(entry.Policy.has_value());
-      EXPECT_TRUE(std::holds_alternative<PolicyRule::EndpointRoute>(entry.Policy->Action));
-      EXPECT_EQ(entry.Policy->Scope, PolicyScope::ProcessSubtree);
+      EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(entry.Policy->Action));
+      EXPECT_EQ(entry.Policy->Scope, Interface::ProcessPolicy::PolicyScope::ProcessSubtree);
     } else if (entry.InfoProcessId == 6001) {
       found6001 = true;
       EXPECT_EQ(entry.Process, node6001.ProcessSequence);
       EXPECT_EQ(entry.ParentProcess, node6000.ProcessSequence);
       ASSERT_TRUE(entry.Policy.has_value());
-      EXPECT_TRUE(std::holds_alternative<PolicyRule::EndpointRoute>(entry.Policy->Action));
-      EXPECT_EQ(entry.Policy->Scope, PolicyScope::ProcessSubtree);
+      EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(entry.Policy->Action));
+      EXPECT_EQ(entry.Policy->Scope, Interface::ProcessPolicy::PolicyScope::ProcessSubtree);
     }
   }
   EXPECT_TRUE(found6000);
@@ -218,12 +218,12 @@ TEST_F(TestProcessTreeTracker, QueryActionForLiveProcessByOpenProcess) {
   CloseHandle(hTarget);
   ASSERT_TRUE(pathOpt.has_value());
 
-  PolicyRule rule{.Action = PolicyRule::DiscardRoute{}, .Scope = PolicyScope::SingleProcess};
+  Interface::ProcessPolicy rule{.Action = Interface::DiscardRoute{}, .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess};
   registry.AddPathRule(pathOpt.value(), rule);
 
   auto action = tracker.GetAction(targetPid);
   ASSERT_TRUE(action.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::DiscardRoute>(action.value()));
+  EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(action.value()));
 }
 
 TEST_F(TestProcessTreeTracker, RegisterPolicyForVpnProcessRequiresSplitRouteAndSubtree) {
@@ -236,23 +236,23 @@ TEST_F(TestProcessTreeTracker, RegisterPolicyForVpnProcessRequiresSplitRouteAndS
 
   // Reject ByPassRoute on _CurrentProcess
   auto resBypass = tracker.RegisterProcessPolicy(
-      currentSeq, PolicyRule{.Action = PolicyRule::ByPassRoute{}, .Scope = PolicyScope::ProcessSubtree});
+      currentSeq, Interface::ProcessPolicy{.Action = Interface::ByPassRoute{}, .Scope = Interface::ProcessPolicy::PolicyScope::ProcessSubtree});
   EXPECT_FALSE(resBypass.has_value());
 
   // Reject SplitRoute with SingleProcess scope on _CurrentProcess
   auto splitRule = std::make_shared<SplitRule>("Vpn");
   auto resSingle = tracker.RegisterProcessPolicy(
-      currentSeq, PolicyRule{.Action = PolicyRule::SplitRoute{.Rules = splitRule}, .Scope = PolicyScope::SingleProcess});
+      currentSeq, Interface::ProcessPolicy{.Action = Interface::SplitRoute{.Rules = splitRule}, .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess});
   EXPECT_FALSE(resSingle.has_value());
 
   // Accept SplitRoute with ProcessSubtree scope on _CurrentProcess
   auto resValid = tracker.RegisterProcessPolicy(
-      currentSeq, PolicyRule{.Action = PolicyRule::SplitRoute{.Rules = splitRule}, .Scope = PolicyScope::ProcessSubtree});
+      currentSeq, Interface::ProcessPolicy{.Action = Interface::SplitRoute{.Rules = splitRule}, .Scope = Interface::ProcessPolicy::PolicyScope::ProcessSubtree});
   EXPECT_TRUE(resValid.has_value());
 }
 
 TEST_F(TestProcessTreeTracker, HandleEtwEventParseImagePath) {
-  PolicyRule rule{.Action = PolicyRule::DiscardRoute{}, .Scope = PolicyScope::SingleProcess};
+  Interface::ProcessPolicy rule{.Action = Interface::DiscardRoute{}, .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess};
   registry.AddPathRule("C:\\TestApp\\test.exe", rule);
 
   std::vector<uint8_t> payload;
@@ -299,7 +299,7 @@ TEST_F(TestProcessTreeTracker, HandleEtwEventParseImagePath) {
 
   auto action = tracker.GetAction(5000);
   ASSERT_TRUE(action.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::DiscardRoute>(action.value()));
+  EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(action.value()));
 }
 
 TEST_F(TestProcessTreeTracker, ApplyPathRuleUpdatesExistingProcessesSubtree) {
@@ -310,20 +310,20 @@ TEST_F(TestProcessTreeTracker, ApplyPathRuleUpdatesExistingProcessesSubtree) {
   EXPECT_FALSE(HasPolicy(1001));
 
   auto session = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "dummy");
-  PolicyRule subtreeRule{.Action = PolicyRule::EndpointRoute{session}, .Scope = PolicyScope::ProcessSubtree};
+  Interface::ProcessPolicy subtreeRule{.Action = Interface::EndpointRoute{session}, .Scope = Interface::ProcessPolicy::PolicyScope::ProcessSubtree};
 
   registry.AddPathRule("C:\\App\\app.exe", subtreeRule);
   tracker.ApplyPathRule("C:\\App\\app.exe", subtreeRule);
 
   auto action1000 = tracker.GetAction(p1000.ProcessId);
   ASSERT_TRUE(action1000.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::EndpointRoute>(action1000.value()));
-  EXPECT_EQ(std::get<PolicyRule::EndpointRoute>(action1000.value()).Endpoint.lock(), session);
+  EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(action1000.value()));
+  EXPECT_EQ(std::get<Interface::EndpointRoute>(action1000.value()).Endpoint.lock(), session);
 
   auto action1001 = tracker.GetAction(p1001.ProcessId);
   ASSERT_TRUE(action1001.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::EndpointRoute>(action1001.value()));
-  EXPECT_EQ(std::get<PolicyRule::EndpointRoute>(action1001.value()).Endpoint.lock(), session);
+  EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(action1001.value()));
+  EXPECT_EQ(std::get<Interface::EndpointRoute>(action1001.value()).Endpoint.lock(), session);
 }
 
 TEST_F(TestProcessTreeTracker, ApplyPathRuleUpdatesExistingProcessesSingleProcess) {
@@ -333,14 +333,14 @@ TEST_F(TestProcessTreeTracker, ApplyPathRuleUpdatesExistingProcessesSingleProces
   EXPECT_FALSE(HasPolicy(2000));
   EXPECT_FALSE(HasPolicy(2001));
 
-  PolicyRule singleRule{.Action = PolicyRule::ByPassRoute{}, .Scope = PolicyScope::SingleProcess};
+  Interface::ProcessPolicy singleRule{.Action = Interface::ByPassRoute{}, .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess};
 
   registry.AddPathRule("C:\\App\\app2.exe", singleRule);
   tracker.ApplyPathRule("C:\\App\\app2.exe", singleRule);
 
   auto action2000 = tracker.GetAction(p2000.ProcessId);
   ASSERT_TRUE(action2000.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::ByPassRoute>(action2000.value()));
+  EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(action2000.value()));
 
   EXPECT_FALSE(HasPolicy(2001));
 }
@@ -357,32 +357,32 @@ TEST(TestProcessTreeTrackerDnsCache, BindBeforeAndAfterAddProcessAndProtectPolic
   const auto& dnsProc1 = tracker.AddProcess(5001, 0, 5001, "C:\\Windows\\System32\\svchost.exe");
   auto action1 = tracker.GetAction(dnsProc1.ProcessId);
   ASSERT_TRUE(action1.has_value());
-  ASSERT_TRUE(std::holds_alternative<PolicyRule::SplitRoute>(*action1));
-  EXPECT_EQ(std::get<PolicyRule::SplitRoute>(*action1).Rules.lock(), dnsCacheSplitRule);
+  ASSERT_TRUE(std::holds_alternative<Interface::SplitRoute>(*action1));
+  EXPECT_EQ(std::get<Interface::SplitRoute>(*action1).Rules.lock(), dnsCacheSplitRule);
 
   // RegisterProcessPolicy with non-SplitRoute is rejected for Dnscache process
   auto overrideRes =
-      tracker.RegisterProcessPolicy(5001, PolicyRule{.Action = PolicyRule::ByPassRoute{}, .Scope = PolicyScope::SingleProcess});
+      tracker.RegisterProcessPolicy(5001, Interface::ProcessPolicy{.Action = Interface::ByPassRoute{}, .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess});
   EXPECT_FALSE(overrideRes.has_value());
 
   // Path rule on svchost.exe must not overwrite Dnscache policy
-  PolicyRule pathRule{.Action = PolicyRule::DiscardRoute{}, .Scope = PolicyScope::SingleProcess};
+  Interface::ProcessPolicy pathRule{.Action = Interface::DiscardRoute{}, .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess};
   registry.AddPathRule("C:\\Windows\\System32\\svchost.exe", pathRule);
   tracker.ApplyPathRule("C:\\Windows\\System32\\svchost.exe", pathRule);
   auto actionAfterPath = tracker.GetAction(dnsProc1.ProcessId);
   ASSERT_TRUE(actionAfterPath.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::SplitRoute>(*actionAfterPath));
+  EXPECT_TRUE(std::holds_alternative<Interface::SplitRoute>(*actionAfterPath));
 
   // Rebind to a new Dnscache process (existing in process map)
   const auto& dnsProc2 = tracker.AddProcess(5002, 0, 5002, "C:\\Windows\\System32\\svchost.exe");
   tracker.SetDnsCacheProcess(5002);
   auto action2 = tracker.GetAction(dnsProc2.ProcessId);
   ASSERT_TRUE(action2.has_value());
-  ASSERT_TRUE(std::holds_alternative<PolicyRule::SplitRoute>(*action2));
-  EXPECT_EQ(std::get<PolicyRule::SplitRoute>(*action2).Rules.lock(), dnsCacheSplitRule);
+  ASSERT_TRUE(std::holds_alternative<Interface::SplitRoute>(*action2));
+  EXPECT_EQ(std::get<Interface::SplitRoute>(*action2).Rules.lock(), dnsCacheSplitRule);
 
   // Previous process falls back to normal path rule evaluation
   auto oldAction = tracker.GetAction(dnsProc1.ProcessId);
   ASSERT_TRUE(oldAction.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::DiscardRoute>(*oldAction));
+  EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(*oldAction));
 }

@@ -25,7 +25,7 @@ class DnsEndpointListener : public DnsPacketEndpoint,
                             public std::enable_shared_from_this<DnsEndpointListener> {
 public:
   explicit DnsEndpointListener(DnsRouter& router, std::weak_ptr<SplitRule> dnsCacheSplitRule,
-                               Interface::PolicyRule::RoutingAction dohAction = Interface::PolicyRule::ByPassRoute{});
+                               Interface::RoutingAction dohAction = Interface::ByPassRoute{});
   ~DnsEndpointListener() override;
 
   DnsEndpointListener(const DnsEndpointListener&) = delete;
@@ -45,7 +45,7 @@ public:
   auto Write(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> override;
 
   [[nodiscard]] auto Resolve(const ConnectionTracker::ConnectionKey& key) const
-      -> std::optional<Interface::PolicyRule::RoutingAction> override;
+      -> std::optional<Interface::RoutingAction> override;
 
 protected:
   auto DoStart() -> Omni::Fiber::Coroutine<ErrorCode> override;
@@ -55,7 +55,7 @@ protected:
 private:
   DnsRouter& _Router;
   std::weak_ptr<SplitRule> _DnsCacheSplitRule;
-  Interface::PolicyRule::RoutingAction _DohAction;
+  Interface::RoutingAction _DohAction;
   Omni::Fiber::Pipe<Packet> _QueryPipe;
   Omni::Fiber::Pipe<Packet> _ResponsePipe;
 };

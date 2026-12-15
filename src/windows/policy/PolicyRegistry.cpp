@@ -10,13 +10,13 @@ namespace gh::policy {
 
 void PolicyRegistry::Clear() { _PathRules.clear(); }
 
-void PolicyRegistry::AddPathRule(const std::string& pathPattern, const PolicyRule& rule) {
+void PolicyRegistry::AddPathRule(const std::string& pathPattern, const Interface::ProcessPolicy& rule) {
   _PathRules[pathPattern] = rule;
 }
 
 void PolicyRegistry::RemovePathRule(const std::string& pathPattern) { _PathRules.erase(pathPattern); }
 
-auto PolicyRegistry::GetRuleForPath(const std::string& path) const -> std::optional<PolicyRule> {
+auto PolicyRegistry::GetRuleForPath(const std::string& path) const -> std::optional<Interface::ProcessPolicy> {
   // Try exact match first
   auto iterator = _PathRules.find(path);
   if (iterator != _PathRules.end()) {
@@ -26,15 +26,15 @@ auto PolicyRegistry::GetRuleForPath(const std::string& path) const -> std::optio
   return std::nullopt;
 }
 
-auto PolicyRegistry::GetAllPolicies() const -> const std::unordered_map<std::string, PolicyRule>& { return _PathRules; }
+auto PolicyRegistry::GetAllPolicies() const -> const std::unordered_map<std::string, Interface::ProcessPolicy>& { return _PathRules; }
 
-auto PolicyRuleToString(const PolicyRule& rule) -> std::string {
+auto PolicyRuleToString(const Interface::ProcessPolicy& rule) -> std::string {
   std::string scopeStr;
   switch (rule.Scope) {
-  case PolicyScope::SingleProcess:
+  case Interface::ProcessPolicy::PolicyScope::SingleProcess:
     scopeStr = "SingleProcess";
     break;
-  case PolicyScope::ProcessSubtree:
+  case Interface::ProcessPolicy::PolicyScope::ProcessSubtree:
     scopeStr = "ProcessSubtree";
     break;
   default:
@@ -44,18 +44,18 @@ auto PolicyRuleToString(const PolicyRule& rule) -> std::string {
   return std::format("Rule(Action={}, Scope={})", PolicyActionToString(rule.Action), scopeStr);
 }
 
-auto PolicyActionToString(const PolicyRule::RoutingAction& action) -> std::string {
+auto PolicyActionToString(const Interface::RoutingAction& action) -> std::string {
   return std::visit(Overload{
-                        [](PolicyRule::ByPassRoute) -> std::string { return "ByPass"; },
-                        [](PolicyRule::DiscardRoute) -> std::string { return "Discard"; },
-                        [](const PolicyRule::EndpointRoute& route) -> std::string {
+                        [](Interface::ByPassRoute) -> std::string { return "ByPass"; },
+                        [](Interface::DiscardRoute) -> std::string { return "Discard"; },
+                        [](const Interface::EndpointRoute& route) -> std::string {
                           if (auto session = route.Endpoint.lock()) {
                             return std::format("Endpoint[{}]", session->GetDescription());
                           } else {
                             return "Endpoint[Invalid]";
                           }
                         },
-                        [](const PolicyRule::SplitRoute& route) -> std::string {
+                        [](const Interface::SplitRoute& route) -> std::string {
                           if (auto rules = route.Rules.lock()) {
                             if (rules->GetName().empty()) {
                               return "Split";
@@ -65,7 +65,7 @@ auto PolicyActionToString(const PolicyRule::RoutingAction& action) -> std::strin
                             return "Split[Invalid]";
                           }
                         },
-                        [](const PolicyRule::DnsForwardRoute& route) -> std::string {
+                        [](const Interface::DnsForwardRoute& route) -> std::string {
                           if (route.Listener.lock()) {
                             return "DnsForward";
                           } else {

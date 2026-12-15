@@ -126,7 +126,7 @@ auto ProcessTreeTracker::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
 
   auto result = RegisterProcessPolicy(
       _CurrentProcess,
-      PolicyRule{.Action = PolicyRule::SplitRoute{.Rules = _VpnSplitRule}, .Scope = PolicyScope::ProcessSubtree});
+      Interface::ProcessPolicy{.Action = Interface::SplitRoute{.Rules = _VpnSplitRule}, .Scope = Interface::ProcessPolicy::PolicyScope::ProcessSubtree});
   assert(result.has_value());
 
   _EtwThread = std::thread([this]() -> void { EtwThreadProc(); });
@@ -169,7 +169,7 @@ auto ProcessTreeTracker::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
 }
 
 void ProcessTreeTracker::ApplyPolicyToDescendantsLocked(const std::set<Interface::ProcessSequence>& children,
-                                                        const PolicyRule& rule) {
+                                                        const Interface::ProcessPolicy& rule) {
   for (auto child : children) {
     auto childIt = _ProcessMap.find(child);
     if (childIt != _ProcessMap.end()) {
@@ -192,14 +192,14 @@ void ProcessTreeTracker::EvaluatePolicyLocked(ProcessNode& node) {
 
   if (_DnsCacheProcess.has_value() && node.ProcessSequence == *_DnsCacheProcess && !_DnsCacheSplitRule.expired()) {
     node.Policy =
-        PolicyRule{.Action = PolicyRule::SplitRoute{.Rules = _DnsCacheSplitRule}, .Scope = PolicyScope::SingleProcess};
+        Interface::ProcessPolicy{.Action = Interface::SplitRoute{.Rules = _DnsCacheSplitRule}, .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess};
     return;
   }
 
   if (node.ParentProcessSequence.has_value()) {
     auto parentIt = _ProcessMap.find(node.ParentProcessSequence.value());
     if (parentIt != _ProcessMap.end() && parentIt->second.Policy.has_value() &&
-        parentIt->second.Policy.value().Scope == PolicyScope::ProcessSubtree) {
+        parentIt->second.Policy.value().Scope == Interface::ProcessPolicy::PolicyScope::ProcessSubtree) {
       BOOST_LOG_SEV(_Logger, boost::log::trivial::info)
           << "Process[" << node.ProcessSequence << ":" << node.ExecutablePath.value_or("")
           << "] Inheriting policy from parent Process[" << parentIt->first << "] "
@@ -217,7 +217,7 @@ void ProcessTreeTracker::EvaluatePolicyLocked(ProcessNode& node) {
           << "Process[" << node.ProcessSequence << ":" << node.ExecutablePath.value_or("") << "] Applying policy "
           << PolicyRuleToString(rule.value());
       node.Policy = rule;
-      if (rule.value().Scope == PolicyScope::ProcessSubtree) {
+      if (rule.value().Scope == Interface::ProcessPolicy::PolicyScope::ProcessSubtree) {
         ApplyPolicyToDescendantsLocked(node.Children, rule.value());
         return;
       }
@@ -225,14 +225,14 @@ void ProcessTreeTracker::EvaluatePolicyLocked(ProcessNode& node) {
   }
 }
 
-auto ProcessTreeTracker::RegisterProcessPolicy(Interface::ProcessSequence process, const PolicyRule& rule)
+auto ProcessTreeTracker::RegisterProcessPolicy(Interface::ProcessSequence process, const Interface::ProcessPolicy& rule)
     -> std::expected<void, std::string> {
   if (process == _CurrentProcess &&
-      (!std::holds_alternative<PolicyRule::SplitRoute>(rule.Action) || rule.Scope != PolicyScope::ProcessSubtree)) {
+      (!std::holds_alternative<Interface::SplitRoute>(rule.Action) || rule.Scope != Interface::ProcessPolicy::PolicyScope::ProcessSubtree)) {
     return std::unexpected("Cannot register policy for VPN process");
   }
   if (_DnsCacheProcess.has_value() && process == *_DnsCacheProcess &&
-      (!std::holds_alternative<PolicyRule::SplitRoute>(rule.Action) || rule.Scope != PolicyScope::SingleProcess)) {
+      (!std::holds_alternative<Interface::SplitRoute>(rule.Action) || rule.Scope != Interface::ProcessPolicy::PolicyScope::SingleProcess)) {
     return std::unexpected("Cannot register policy for Dnscache process");
   }
 
@@ -245,7 +245,7 @@ auto ProcessTreeTracker::RegisterProcessPolicy(Interface::ProcessSequence proces
       << "Seq[" << process << ":PID " << iterator->second.ProcessId << ":"
       << iterator->second.ExecutablePath.value_or("") << "] Register policy " << PolicyRuleToString(rule);
   iterator->second.Policy = rule;
-  if (rule.Scope == PolicyScope::ProcessSubtree) {
+  if (rule.Scope == Interface::ProcessPolicy::PolicyScope::ProcessSubtree) {
     ApplyPolicyToDescendantsLocked(iterator->second.Children, rule);
   }
   return {};
@@ -270,9 +270,9 @@ void ProcessTreeTracker::SetDnsCacheProcess(std::optional<Interface::ProcessSequ
   if (_DnsCacheProcess.has_value() && !_DnsCacheSplitRule.expired()) {
     auto it = _ProcessMap.find(*_DnsCacheProcess);
     if (it != _ProcessMap.end()) {
-      PolicyRule rule{
-          .Action = PolicyRule::SplitRoute{.Rules = _DnsCacheSplitRule},
-          .Scope = PolicyScope::SingleProcess,
+      Interface::ProcessPolicy rule{
+          .Action = Interface::SplitRoute{.Rules = _DnsCacheSplitRule},
+          .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess,
       };
       BOOST_LOG_SEV(_Logger, boost::log::trivial::info)
           << "Seq[" << *_DnsCacheProcess << ":PID " << it->second.ProcessId << ":"
@@ -282,7 +282,7 @@ void ProcessTreeTracker::SetDnsCacheProcess(std::optional<Interface::ProcessSequ
   }
 }
 
-void ProcessTreeTracker::ApplyPathRule(const std::string& imagePath, const PolicyRule& rule) {
+void ProcessTreeTracker::ApplyPathRule(const std::string& imagePath, const Interface::ProcessPolicy& rule) {
   BOOST_LOG_SEV(_Logger, boost::log::trivial::info)
       << "ApplyPathRule: path=" << imagePath << " " << PolicyRuleToString(rule);
   for (auto& [seq, node] : _ProcessMap) {
@@ -293,7 +293,7 @@ void ProcessTreeTracker::ApplyPathRule(const std::string& imagePath, const Polic
 }
 
 auto ProcessTreeTracker::LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                                          const PolicyRule& policy)
+                                          const Interface::ProcessPolicy& policy)
     -> std::expected<Interface::ProcessSequence, std::string> {
   STARTUPINFOW startupInfo{};
   startupInfo.cb = sizeof(startupInfo);
@@ -436,7 +436,7 @@ void ProcessTreeTracker::ClearAllMock() {
   _ProcessIdMap.clear();
 }
 
-auto ProcessTreeTracker::GetAction(Interface::ProcessId process) -> std::optional<PolicyRule::RoutingAction> {
+auto ProcessTreeTracker::GetAction(Interface::ProcessId process) -> std::optional<Interface::RoutingAction> {
   auto iterator = _ProcessIdMap.find(process);
   if (iterator != _ProcessIdMap.end()) {
     return iterator->second.get().Policy.transform([](auto& policy) -> auto { return policy.Action; });

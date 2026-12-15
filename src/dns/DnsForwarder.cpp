@@ -102,8 +102,8 @@ DnsForwarder::~DnsForwarder() {
 }
 
 auto DnsForwarder::Resolve(const ConnectionTracker::ConnectionKey& key) const
-    -> std::optional<Interface::PolicyRule::RoutingAction> {
-  auto matchPort = [this](uint16_t localPort) -> std::optional<Interface::PolicyRule::RoutingAction> {
+    -> std::optional<Interface::RoutingAction> {
+  auto matchPort = [this](uint16_t localPort) -> std::optional<Interface::RoutingAction> {
     if (localPort == 0) {
       return std::nullopt;
     }
@@ -116,13 +116,13 @@ auto DnsForwarder::Resolve(const ConnectionTracker::ConnectionKey& key) const
   };
   return std::visit(
       Overload{
-          [&](const ConnectionTracker::Ip4UdpKey& udpKey) -> std::optional<Interface::PolicyRule::RoutingAction> {
+          [&](const ConnectionTracker::Ip4UdpKey& udpKey) -> std::optional<Interface::RoutingAction> {
             return matchPort(udpKey.LocalPort);
           },
-          [&](const ConnectionTracker::Ip6UdpKey& udpKey) -> std::optional<Interface::PolicyRule::RoutingAction> {
+          [&](const ConnectionTracker::Ip6UdpKey& udpKey) -> std::optional<Interface::RoutingAction> {
             return matchPort(udpKey.LocalPort);
           },
-          [](const auto&) -> std::optional<Interface::PolicyRule::RoutingAction> { return std::nullopt; },
+          [](const auto&) -> std::optional<Interface::RoutingAction> { return std::nullopt; },
       },
       key);
 }

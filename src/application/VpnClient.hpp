@@ -109,7 +109,7 @@ public:
   auto StopEndpoint(const std::weak_ptr<VpnClientSession>& weak) -> Omni::Fiber::Coroutine<void>;
 
   [[nodiscard]] auto Resolve(const ConnectionTracker::ConnectionKey& key) const
-      -> std::optional<Interface::PolicyRule::RoutingAction> override;
+      -> std::optional<Interface::RoutingAction> override;
   [[nodiscard]] auto GetConnections() const -> std::vector<Interface::TrackedConnectionInfo>;
 
   static auto GetTrafficStats(const std::weak_ptr<VpnClientSession>& weak) -> std::optional<Interface::VpnTrafficStats>;
