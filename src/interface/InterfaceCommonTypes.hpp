@@ -13,7 +13,7 @@
 namespace gh {
 
 class DnsPacketEndpoint;
-class VpnSplitRule;
+class SplitRule;
 class VpnClientSession;
 
 namespace Interface {
@@ -112,14 +112,14 @@ struct PolicyRule {
   struct EndpointRoute {
     VpnEndpoint Endpoint;
   };
-  struct VpnSplitRoute {
-    std::weak_ptr<VpnSplitRule> Rules;
+  struct SplitRoute {
+    std::weak_ptr<SplitRule> Rules;
   };
   struct DnsForwardRoute {
     std::weak_ptr<DnsPacketEndpoint> Listener;
   };
 
-  using RoutingAction = std::variant<ByPassRoute, DiscardRoute, EndpointRoute, VpnSplitRoute, DnsForwardRoute>;
+  using RoutingAction = std::variant<ByPassRoute, DiscardRoute, EndpointRoute, SplitRoute, DnsForwardRoute>;
 
   RoutingAction Action;
   PolicyScope Scope = PolicyScope::SingleProcess;

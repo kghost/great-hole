@@ -114,7 +114,7 @@ auto main() -> int {
     gh::Cancel stopSignal;
     DnsForwarderToolCallbacks callbacks;
     auto forwarder = std::make_shared<gh::dns::DnsForwarder>(ioContext.get_executor(), std::move(config), callbacks,
-                                                             std::weak_ptr<gh::VpnSplitRule>{});
+                                                             std::weak_ptr<gh::SplitRule>{});
 
     auto& current = co_await Omni::Fiber::GetCurrentOmniFiber();
 

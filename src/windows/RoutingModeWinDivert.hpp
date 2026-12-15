@@ -18,7 +18,7 @@
 #include "ErrorCode.hpp"
 #include "InterfaceCommonTypes.hpp"
 #include "RoutingMode.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 #include "WindowsLocalAddressMonitor.hpp"
 
 namespace gh {
@@ -29,10 +29,10 @@ public:
     boost::asio::any_io_executor Executor;
     Interface::DnsForwarderConfiguration Config;
     Interface::DnsForwarderCallbacks& Callbacks;
-    std::weak_ptr<VpnSplitRule> DnsCacheSplitRule;
+    std::weak_ptr<SplitRule> DnsCacheSplitRule;
   };
 
-  RoutingModeWinDivert(VpnPolicyResolverCallback& policyResolver, std::weak_ptr<VpnSplitRule> vpnSplitRule,
+  RoutingModeWinDivert(VpnPolicyResolverCallback& policyResolver, std::weak_ptr<SplitRule> vpnSplitRule,
                        WindowsLocalAddressMonitor& windowsLocalAddressMonitor,
                        std::span<const Interface::IpAddress> addresses,
                        std::optional<DnsForwarderOptions> dnsOptions = std::nullopt);
@@ -65,7 +65,7 @@ private:
   };
 
   VpnPolicyResolverCallback& _PolicyResolver;
-  std::weak_ptr<VpnSplitRule> _VpnSplitRule;
+  std::weak_ptr<SplitRule> _VpnSplitRule;
   WindowsLocalAddressMonitor& _WindowsLocalAddressMonitor;
   std::optional<std::reference_wrapper<ConnectionTracker>> _ConnectionTracker;
   NatContext _NatContext;

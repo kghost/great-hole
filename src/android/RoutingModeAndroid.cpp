@@ -9,7 +9,7 @@
 namespace gh {
 
 RoutingModeAndroid::RoutingModeAndroid(VpnPolicyResolverCallback& policyResolver,
-                                       std::weak_ptr<VpnSplitRule> vpnSplitRule)
+                                       std::weak_ptr<SplitRule> vpnSplitRule)
     : RoutingModeTun(policyResolver, std::move(vpnSplitRule)) {}
 
 RoutingModeAndroid::~RoutingModeAndroid() { DiscardPendingTunFd(); }

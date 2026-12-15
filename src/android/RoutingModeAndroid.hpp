@@ -6,13 +6,13 @@
 
 #include "Endpoint.hpp"
 #include "RoutingModeTun.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 
 namespace gh {
 
 class RoutingModeAndroid : public RoutingModeTun {
 public:
-  explicit RoutingModeAndroid(VpnPolicyResolverCallback& policyResolver, std::weak_ptr<VpnSplitRule> vpnSplitRule);
+  explicit RoutingModeAndroid(VpnPolicyResolverCallback& policyResolver, std::weak_ptr<SplitRule> vpnSplitRule);
   ~RoutingModeAndroid() override;
 
   RoutingModeAndroid(const RoutingModeAndroid&) = delete;

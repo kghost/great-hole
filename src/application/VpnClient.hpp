@@ -28,13 +28,13 @@
 #include "RoutingMode.hpp"
 #include "ServiceBase.hpp"
 #include "StateMachine.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 
 namespace gh {
 
 class VpnClientSession;
 
-class VpnClient : public ServiceBase, public UdpDynMux::ChannelNotification, public VpnSplitRule::Callback {
+class VpnClient : public ServiceBase, public UdpDynMux::ChannelNotification, public SplitRule::Callback {
 public:
   class TunSideEndpoint;
   class ChannelSideEndpoint;
@@ -98,7 +98,7 @@ public:
 
   auto Start() -> Omni::Fiber::Coroutine<ErrorCode> override;
   auto Start(std::unique_ptr<RoutingMode> routingMode, std::vector<char> encryptionKey = {},
-             std::weak_ptr<VpnSplitRule> vpnSplitRule = {}) -> Omni::Fiber::Coroutine<ErrorCode>;
+             std::weak_ptr<SplitRule> vpnSplitRule = {}) -> Omni::Fiber::Coroutine<ErrorCode>;
   auto Stop() -> Omni::Fiber::Coroutine<ErrorCode> override;
   auto MigrateTun() -> Omni::Fiber::Coroutine<ErrorCode>;
 
@@ -131,13 +131,13 @@ private:
 
     RunningContext(VpnClient& parent, std::unique_ptr<RoutingMode> mode, std::shared_ptr<Endpoint> tun,
                    std::shared_ptr<gh::UdpDynMux> udpDynMux, std::vector<std::shared_ptr<Filter>> filters,
-                   std::weak_ptr<gh::VpnSplitRule> vpnSplitRule);
+                   std::weak_ptr<gh::SplitRule> vpnSplitRule);
 
     std::unique_ptr<RoutingMode> Mode;
     std::shared_ptr<Endpoint> Tun;
     std::shared_ptr<gh::UdpDynMux> UdpDynMux;
     std::vector<std::shared_ptr<Filter>> Filters;
-    std::weak_ptr<gh::VpnSplitRule> VpnSplitRule;
+    std::weak_ptr<gh::SplitRule> VpnSplitRule;
     std::shared_ptr<TunSideEndpoint> TunSide;
     std::shared_ptr<Pipeline> TunPipeline;
     Omni::Fiber::RemoteCall ChannelCall;

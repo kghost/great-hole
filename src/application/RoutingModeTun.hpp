@@ -5,13 +5,13 @@
 
 #include "ConnectionTracker.hpp"
 #include "RoutingMode.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 
 namespace gh {
 
 class RoutingModeTun : public RoutingMode {
 public:
-  explicit RoutingModeTun(VpnPolicyResolverCallback& policyResolver, std::weak_ptr<VpnSplitRule> vpnSplitRule);
+  explicit RoutingModeTun(VpnPolicyResolverCallback& policyResolver, std::weak_ptr<SplitRule> vpnSplitRule);
   ~RoutingModeTun() override = default;
 
   RoutingModeTun(const RoutingModeTun&) = delete;
@@ -27,7 +27,7 @@ public:
 
 private:
   VpnPolicyResolverCallback& _PolicyResolver;
-  std::weak_ptr<VpnSplitRule> _VpnSplitRule;
+  std::weak_ptr<SplitRule> _VpnSplitRule;
 };
 
 } // namespace gh

@@ -13,15 +13,15 @@
 #include "PolicyRegistry.hpp"
 #include "PolicySelector.hpp"
 #include "ServiceBase.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 #include "WinDivertFlowSniffer.hpp"
 
 namespace gh::policy {
 
 class PolicyEngine : public ServiceBase {
 public:
-  explicit PolicyEngine(boost::asio::any_io_executor executor, std::weak_ptr<VpnSplitRule> vpnSplitRule,
-                        std::weak_ptr<VpnSplitRule> dnsCacheSplitRule = {});
+  explicit PolicyEngine(boost::asio::any_io_executor executor, std::weak_ptr<SplitRule> vpnSplitRule,
+                        std::weak_ptr<SplitRule> dnsCacheSplitRule = {});
   ~PolicyEngine() override;
 
   PolicyEngine(const PolicyEngine&) = delete;

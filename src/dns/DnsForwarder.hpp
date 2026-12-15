@@ -14,15 +14,15 @@
 #include "ErrorCode.hpp"
 #include "InterfaceCommonTypes.hpp"
 #include "ServiceBase.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 
 namespace gh::dns {
 
-class DnsForwarder : public ServiceBase, public VpnSplitRule::Callback {
+class DnsForwarder : public ServiceBase, public SplitRule::Callback {
 public:
   explicit DnsForwarder(boost::asio::any_io_executor executor, Interface::DnsForwarderConfiguration config,
-                        Interface::DnsForwarderCallbacks& callbacks, std::weak_ptr<VpnSplitRule> vpnSplitRule,
-                        std::weak_ptr<VpnSplitRule> dnsCacheSplitRule = {});
+                        Interface::DnsForwarderCallbacks& callbacks, std::weak_ptr<SplitRule> vpnSplitRule,
+                        std::weak_ptr<SplitRule> dnsCacheSplitRule = {});
   ~DnsForwarder() override;
 
   DnsForwarder(const DnsForwarder&) = delete;
@@ -43,7 +43,7 @@ protected:
 
 private:
   boost::asio::any_io_executor _Executor;
-  std::weak_ptr<VpnSplitRule> _VpnSplitRule;
+  std::weak_ptr<SplitRule> _VpnSplitRule;
   Interface::PolicyRule::RoutingAction _DohAction;
 
   std::shared_ptr<DnsRouter> _Router;

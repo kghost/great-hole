@@ -42,8 +42,8 @@ auto FromDnsEndpoint(const Interface::DnsEndpoint& dnsEndpoint) -> boost::asio::
 } // namespace
 
 DnsForwarder::DnsForwarder(boost::asio::any_io_executor executor, Interface::DnsForwarderConfiguration config,
-                           Interface::DnsForwarderCallbacks& callbacks, std::weak_ptr<VpnSplitRule> vpnSplitRule,
-                           std::weak_ptr<VpnSplitRule> dnsCacheSplitRule)
+                           Interface::DnsForwarderCallbacks& callbacks, std::weak_ptr<SplitRule> vpnSplitRule,
+                           std::weak_ptr<SplitRule> dnsCacheSplitRule)
     : _Executor(std::move(executor)), _VpnSplitRule(std::move(vpnSplitRule)), _DohAction(config.DohAction) {
   std::unordered_map<std::string, std::shared_ptr<DnsUpstream>> upstreamsByName;
   _Upstreams.reserve(config.Upstreams.size());

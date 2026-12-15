@@ -15,7 +15,7 @@
 #include "InterfaceCommonTypes.hpp"
 #include "RoutingModeTun.hpp"
 #include "VpnClient.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 
 using namespace gh;
 
@@ -64,7 +64,7 @@ public:
 
 TEST(RoutingModeTest, TunModeOutputAndInputSelection) {
   StubPolicyResolver resolver;
-  auto splitRule = std::make_shared<VpnSplitRule>();
+  auto splitRule = std::make_shared<SplitRule>();
   auto session = MakeTestSession();
   StubRoutingModeTun mode(resolver, splitRule);
 

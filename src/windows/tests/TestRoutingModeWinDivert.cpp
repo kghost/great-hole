@@ -17,7 +17,7 @@
 #include "RoutingModeWinDivert.hpp"
 #include "UdpPacketCodec.hpp"
 #include "VpnClient.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 #include "WindowsLocalAddressMonitor.hpp"
 
 using namespace gh;
@@ -70,7 +70,7 @@ TEST(RoutingModeWinDivertTest, WinDivertModeSnatAndInputDrop) {
   ConnectionTracker tracker(io.get_executor());
   StubPolicyResolver resolver;
   StubAddressMonitor addrMonitor;
-  auto splitRule = std::make_shared<VpnSplitRule>();
+  auto splitRule = std::make_shared<SplitRule>();
   auto session = MakeTestSession();
   resolver.NextAction = Interface::PolicyRule::EndpointRoute{.Endpoint = session};
 
@@ -127,7 +127,7 @@ TEST(RoutingModeWinDivertTest, WinDivertModeDnsForwardRouteAndLocalSubnet) {
   StubPolicyResolver resolver;
   StubAddressMonitor addrMonitor;
   addrMonitor.Result = WindowsLocalAddressMonitor::IpAddressInfo{.PrefixLength = 24, .InterfaceIndex = 1};
-  auto splitRule = std::make_shared<VpnSplitRule>();
+  auto splitRule = std::make_shared<SplitRule>();
   auto dnsListener = std::make_shared<StubDnsPacketEndpoint>();
 
   RoutingModeWinDivert mode(resolver, splitRule, addrMonitor, {});
@@ -176,7 +176,7 @@ TEST(RoutingModeWinDivertTest, WinDivertModeUnsupportedPacketBypass) {
   StubPolicyResolver resolver;
   StubAddressMonitor addrMonitor;
   addrMonitor.Result = WindowsLocalAddressMonitor::IpAddressInfo{.PrefixLength = 64, .InterfaceIndex = 1};
-  auto splitRule = std::make_shared<VpnSplitRule>();
+  auto splitRule = std::make_shared<SplitRule>();
   auto session = MakeTestSession();
 
   std::array<Interface::IpAddress, 2> addrs = {

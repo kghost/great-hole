@@ -108,14 +108,14 @@ The `PolicyRegistry` stores user-defined rules.
 - **Path Rules**: Maps normalized executable paths or wildcards (e.g. `C:\Program Files\Git\bin\git.exe` or `*/git.exe`) to a routing action (`ByPassRoute`, `EndpointRoute`).
 - **Fallback Behavior**: Unmatched processes and flows always fall back to `PolicyRule::ByPassRoute`.
 
-### 3.4. Policy Selector (`gh::policy::PolicySelector`) & `VpnSplitRule` (`gh::VpnSplitRule`)
+### 3.4. Policy Selector (`gh::policy::PolicySelector`) & `SplitRule` (`gh::SplitRule`)
 The `PolicySelector` implements the `VpnPolicyResolverCallback` interface and coordinates policy resolution:
 1. It queries `FlowTracker` for the `ProcessId` of the connection key.
 2. If the PID is found, it queries `ProcessTreeTracker` for the policy associated with that PID.
-3. For the VPN software process itself (`_CurrentProcess`), `ProcessTreeTracker` registers `PolicyRule::VpnSplitRoute` (with `PolicyScope::ProcessSubtree`) holding a `std::weak_ptr<VpnSplitRule>`.
-4. For the Windows `Dnscache` service (`_DnsCacheProcess`), `PolicyEngine` runs `gh::windows::network::DnsCacheServiceMonitor` and updates `ProcessTreeTracker::SetDnsCacheProcess(seq)` on startup and whenever the `Dnscache` PID changes. `ProcessTreeTracker` binds `PolicyRule::VpnSplitRoute` (`PolicyScope::SingleProcess`, holding `_DnsCacheSplitRule`) to `_DnsCacheProcess` (both immediately if already tracked and on `EvaluatePolicyLocked` if SCM notifies before ETW), protecting it from path-rule or user-policy overwrites.
+3. For the VPN software process itself (`_CurrentProcess`), `ProcessTreeTracker` registers `PolicyRule::SplitRoute` (`PolicyScope::ProcessSubtree`) holding a `std::weak_ptr<SplitRule>` (named `"Vpn"`).
+4. For the Windows `Dnscache` service (`_DnsCacheProcess`), `PolicyEngine` runs `gh::windows::network::DnsCacheServiceMonitor` and updates `ProcessTreeTracker::SetDnsCacheProcess(seq)` on startup and whenever the `Dnscache` PID changes. `ProcessTreeTracker` binds `PolicyRule::SplitRoute` (`PolicyScope::SingleProcess`, holding `_DnsCacheSplitRule` named `"DnsCache"`) to `_DnsCacheProcess` (both immediately if already tracked and on `EvaluatePolicyLocked` if SCM notifies before ETW), protecting it from path-rule or user-policy overwrites.
    - *First-packet race after restart*: Because SCM notifications are asynchronous, if a restarted `Dnscache` emits a DNS packet before `DnsCacheServiceMonitor`'s notification is processed on the Boost.Asio thread, that initial flow falls back to `ByPassRoute{}`. To mitigate stale cache entries from that window without adding synchronous SCM RPCs to the `GetAction()` hot path, `PolicyEngine::UpdateDnsCachePid()` flushes the Windows DNS cache (`DnsCacheServiceMonitor::TryFlushWindowsDnsCache()`) immediately after binding the new `ProcessSequence`.
-5. `VpnSplitRule` (in `src/application/VpnSplitRule.hpp`) defines a pure virtual `VpnSplitRule::Callback` interface (`Resolve(const ConnectionTracker::ConnectionKey& key)`) implemented by `VpnClient` and `DnsForwarder`:
+5. `SplitRule` (in `src/application/SplitRule.hpp`) stores an immutable rule name (`GetName()`) and defines a pure virtual `SplitRule::Callback` interface (`Resolve(const ConnectionTracker::ConnectionKey& key)`) implemented by `VpnClient` and `DnsForwarder`:
    - `VpnClient` registers itself on `Start()` to resolve the tunnel `UdpDynMux` local UDP port to `PolicyRule::ByPassRoute{}`.
    - `DnsForwarder` registers itself on `DoStart()` to resolve each `DnsUpstream`'s bound local UDP port to its configured `DnsUpstreamConfiguration::Action`.
    - Any other UDP port or non-UDP connection originating from the VPN process falls back to `PolicyRule::ByPassRoute{}`.
@@ -166,14 +166,14 @@ struct PolicyRule {
     struct EndpointRoute {
         std::weak_ptr<VpnClientSession> Endpoint;
     };
-    struct VpnSplitRoute {
-        std::weak_ptr<VpnSplitRule> Rules;
+    struct SplitRoute {
+        std::weak_ptr<SplitRule> Rules;
     };
     struct DnsForwardRoute {
         std::weak_ptr<DnsPacketEndpoint> Listener;
     };
 
-    using RoutingAction = std::variant<ByPassRoute, DiscardRoute, EndpointRoute, VpnSplitRoute, DnsForwardRoute>;
+    using RoutingAction = std::variant<ByPassRoute, DiscardRoute, EndpointRoute, SplitRoute, DnsForwardRoute>;
 
     RoutingAction Action;
     PolicyScope Scope = PolicyScope::SingleProcess;

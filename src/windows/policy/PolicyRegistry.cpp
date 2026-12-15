@@ -2,6 +2,7 @@
 
 #include <format>
 
+#include "SplitRule.hpp"
 #include "Utils/Overload.hpp"
 #include "VpnClient.hpp"
 
@@ -54,11 +55,14 @@ auto PolicyActionToString(const PolicyRule::RoutingAction& action) -> std::strin
                             return "Endpoint[Invalid]";
                           }
                         },
-                        [](const PolicyRule::VpnSplitRoute& route) -> std::string {
-                          if (route.Rules.lock()) {
-                            return "VpnSplit";
+                        [](const PolicyRule::SplitRoute& route) -> std::string {
+                          if (auto rules = route.Rules.lock()) {
+                            if (rules->GetName().empty()) {
+                              return "Split";
+                            }
+                            return std::format("Split[{}]", rules->GetName());
                           } else {
-                            return "VpnSplit[Invalid]";
+                            return "Split[Invalid]";
                           }
                         },
                         [](const PolicyRule::DnsForwardRoute& route) -> std::string {

@@ -317,7 +317,7 @@ TEST(DnsForwarderIntegrationTest, EndToEndForwardingAndRouting) {
 
     TestDnsForwarderCallbacks callbacks;
     auto forwarder = std::make_shared<DnsForwarder>(io.get_executor(), std::move(config), callbacks,
-                                                    std::weak_ptr<VpnSplitRule>{});
+                                                    std::weak_ptr<SplitRule>{});
     auto errStart = co_await forwarder->Start();
     EXPECT_FALSE(errStart);
 
@@ -468,7 +468,7 @@ TEST(DnsForwarderTest, ConstructWithMultipleUpstreamsAndDomainRouting) {
 
     TestDnsForwarderCallbacks callbacks;
     auto forwarder = std::make_shared<DnsForwarder>(io.get_executor(), std::move(config), callbacks,
-                                                    std::weak_ptr<VpnSplitRule>{});
+                                                    std::weak_ptr<SplitRule>{});
     auto errStart = co_await forwarder->Start();
     EXPECT_FALSE(errStart);
 
@@ -544,7 +544,7 @@ TEST(DnsForwarderTest, ExposeConfigurationOfForwarderAndComponents) {
 
     TestDnsForwarderCallbacks callbacks;
     auto forwarder = std::make_shared<DnsForwarder>(io.get_executor(), std::move(initConfig), callbacks,
-                                                    std::weak_ptr<VpnSplitRule>{});
+                                                    std::weak_ptr<SplitRule>{});
 
     auto errStart = co_await forwarder->Start();
     EXPECT_FALSE(errStart);
@@ -687,7 +687,7 @@ TEST(DnsForwarderIntegrationTest, HandleMultipleSequentialQueries) {
 
     TestDnsForwarderCallbacks callbacks;
     auto forwarder = std::make_shared<DnsForwarder>(io.get_executor(), std::move(config), callbacks,
-                                                    std::weak_ptr<VpnSplitRule>{});
+                                                    std::weak_ptr<SplitRule>{});
     auto errStart = co_await forwarder->Start();
     EXPECT_FALSE(errStart);
 
@@ -815,7 +815,7 @@ TEST(DnsForwarderCallbacksTest, NotifyAAndAaaaQueriesWithResults) {
 
     TestDnsForwarderCallbacks callbacks;
     auto forwarder = std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(config), callbacks,
-                                                    std::weak_ptr<VpnSplitRule>{});
+                                                    std::weak_ptr<SplitRule>{});
     auto errStart = co_await forwarder->Start();
     EXPECT_FALSE(errStart);
 
@@ -912,7 +912,7 @@ TEST(DnsForwarderCallbacksTest, NotifyUnroutedQueryWithEmptyResults) {
 
     TestDnsForwarderCallbacks callbacks;
     auto forwarder = std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(config), callbacks,
-                                                    std::weak_ptr<VpnSplitRule>{});
+                                                    std::weak_ptr<SplitRule>{});
     auto errStart = co_await forwarder->Start();
     EXPECT_FALSE(errStart);
 
@@ -975,7 +975,7 @@ TEST(DnsForwarderCallbacksTest, NonAOrAaaaQueryDoesNotTriggerCallback) {
 
     TestDnsForwarderCallbacks callbacks;
     auto forwarder = std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(config), callbacks,
-                                                    std::weak_ptr<VpnSplitRule>{});
+                                                    std::weak_ptr<SplitRule>{});
     auto errStart = co_await forwarder->Start();
     EXPECT_FALSE(errStart);
 
@@ -1010,7 +1010,7 @@ TEST(DnsForwarderCallbacksTest, NonAOrAaaaQueryDoesNotTriggerCallback) {
   EXPECT_TRUE(testPassed);
 }
 
-TEST(DnsForwarderTest, BindsAndUnbindsVpnSplitRuleCallbacksOnStartAndStop) {
+TEST(DnsForwarderTest, BindsAndUnbindsSplitRuleCallbacksOnStartAndStop) {
   boost::asio::io_context ioContext;
   Omni::Fiber::AsioExecutor executor(ioContext.get_executor());
   Omni::Fiber::Manager manager(executor);
@@ -1040,7 +1040,7 @@ TEST(DnsForwarderTest, BindsAndUnbindsVpnSplitRuleCallbacksOnStartAndStop) {
         .DefaultRoute = "bypass_dns",
     };
 
-    auto splitRule = std::make_shared<VpnSplitRule>();
+    auto splitRule = std::make_shared<SplitRule>();
     TestDnsForwarderCallbacks callbacks;
     auto forwarder = std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(initConfig), callbacks, splitRule);
 
@@ -1064,7 +1064,7 @@ TEST(DnsForwarderTest, BindsAndUnbindsVpnSplitRuleCallbacksOnStartAndStop) {
     EXPECT_GT(bypassPort, 0u);
     EXPECT_GT(discardPort, 0u);
 
-    // Resolve via VpnSplitRule while DnsForwarder is running
+    // Resolve via SplitRule while DnsForwarder is running
     auto localIp = boost::asio::ip::make_address_v4("127.0.0.1");
     auto remoteIp = boost::asio::ip::make_address_v4("8.8.8.8");
     ConnectionTracker::ConnectionKey bypassKey = ConnectionTracker::Ip4UdpKey{
@@ -1161,7 +1161,7 @@ TEST(DnsForwarderIntegrationTest, PreservesRawWireBytesAndCompressionPointers) {
 
     TestDnsForwarderCallbacks callbacks;
     auto forwarder = std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(config), callbacks,
-                                                    std::weak_ptr<VpnSplitRule>{});
+                                                    std::weak_ptr<SplitRule>{});
     auto errStart = co_await forwarder->Start();
     EXPECT_FALSE(errStart);
 
@@ -1271,8 +1271,8 @@ TEST(DnsForwarderTest, DnsEndpointListenerRoundTripAndDohPolicy) {
           }
         });
 
-    auto vpnSplitRule = std::make_shared<VpnSplitRule>();
-    auto dnsCacheSplitRule = std::make_shared<VpnSplitRule>();
+    auto vpnSplitRule = std::make_shared<SplitRule>();
+    auto dnsCacheSplitRule = std::make_shared<SplitRule>();
 
     Interface::DnsForwarderConfiguration initConfig{
         .Listeners = {Interface::DnsEndpointListenerConfiguration{}},
@@ -1468,8 +1468,8 @@ TEST(DnsForwarderTest, DualStackUpstreamSupportsIpv6AndIpv4Servers) {
       co_await mockV4Socket.async_send_to(boost::asio::buffer(resp), senderEp, Omni::Fiber::AsioUseFiber);
     });
 
-    auto vpnSplitRule = std::make_shared<VpnSplitRule>();
-    auto dnsCacheSplitRule = std::make_shared<VpnSplitRule>();
+    auto vpnSplitRule = std::make_shared<SplitRule>();
+    auto dnsCacheSplitRule = std::make_shared<SplitRule>();
 
     Interface::DnsForwarderConfiguration config{
         .Listeners = {Interface::DnsEndpointListenerConfiguration{}},
@@ -1601,7 +1601,7 @@ TEST(DnsForwarderTest, DestroyUnstartedDnsEndpointListenerDoesNotAbort) {
       io.get_executor(), "default", std::vector<boost::asio::ip::udp::endpoint>{}, Interface::PolicyRule::ByPassRoute{});
   TestDnsForwarderCallbacks callbacks;
   DnsRouter router(DnsRouter::Configuration{.DefaultRoute = defaultClient, .Routes = {}}, callbacks);
-  auto dnsCacheSplitRule = std::make_shared<VpnSplitRule>();
+  auto dnsCacheSplitRule = std::make_shared<SplitRule>();
 
   {
     auto listener = std::make_shared<DnsEndpointListener>(router, dnsCacheSplitRule);

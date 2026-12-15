@@ -7,15 +7,15 @@
 #include "Logger.hpp"
 #include "ProcessTreeTracker.hpp"
 #include "RoutingMode.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 
 namespace gh::policy {
 
 class PolicySelector : public VpnPolicyResolverCallback {
 public:
   explicit PolicySelector(boost::asio::any_io_executor& executor, const PolicyRegistry& registry,
-                          std::weak_ptr<VpnSplitRule> vpnSplitRule,
-                          std::weak_ptr<VpnSplitRule> dnsCacheSplitRule = {});
+                          std::weak_ptr<SplitRule> vpnSplitRule,
+                          std::weak_ptr<SplitRule> dnsCacheSplitRule = {});
   ~PolicySelector() override = default;
 
   PolicySelector(const PolicySelector&) = delete;

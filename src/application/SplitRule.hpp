@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <functional>
 #include <optional>
+#include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -11,7 +13,7 @@
 
 namespace gh {
 
-class VpnSplitRule {
+class SplitRule {
 public:
   using RoutingAction = Interface::PolicyRule::RoutingAction;
 
@@ -29,13 +31,15 @@ public:
         -> std::optional<RoutingAction> = 0;
   };
 
-  explicit VpnSplitRule() = default;
-  ~VpnSplitRule() = default;
+  explicit SplitRule(std::string name = {}) : _Name(std::move(name)) {}
+  ~SplitRule() = default;
 
-  VpnSplitRule(const VpnSplitRule&) = delete;
-  auto operator=(const VpnSplitRule&) -> VpnSplitRule& = delete;
-  VpnSplitRule(VpnSplitRule&&) = delete;
-  auto operator=(VpnSplitRule&&) -> VpnSplitRule& = delete;
+  SplitRule(const SplitRule&) = delete;
+  auto operator=(const SplitRule&) -> SplitRule& = delete;
+  SplitRule(SplitRule&&) = delete;
+  auto operator=(SplitRule&&) -> SplitRule& = delete;
+
+  [[nodiscard]] auto GetName() const -> const std::string& { return _Name; }
 
   void AddCallback(Callback& callback) {
     auto iterator = std::ranges::find_if(
@@ -54,7 +58,7 @@ public:
   [[nodiscard]] auto Resolve(const ConnectionTracker::ConnectionKey& key) const -> RoutingAction {
     for (const auto& callbackRef : _Callbacks) {
       if (auto action = callbackRef.get().Resolve(key); action.has_value()) {
-        if (std::holds_alternative<Interface::PolicyRule::VpnSplitRoute>(action.value())) {
+        if (std::holds_alternative<Interface::PolicyRule::SplitRoute>(action.value())) {
           return Interface::PolicyRule::ByPassRoute{};
         }
         return action.value();
@@ -63,7 +67,7 @@ public:
     return Interface::PolicyRule::ByPassRoute{};
   }
 
-  [[nodiscard]] static auto ResolveRoute(const Interface::PolicyRule::VpnSplitRoute& route,
+  [[nodiscard]] static auto ResolveRoute(const Interface::PolicyRule::SplitRoute& route,
                                          const ConnectionTracker::ConnectionKey& key) -> RoutingAction {
     if (auto rules = route.Rules.lock()) {
       return rules->Resolve(key);
@@ -72,6 +76,7 @@ public:
   }
 
 private:
+  std::string _Name;
   std::vector<std::reference_wrapper<Callback>> _Callbacks;
 };
 

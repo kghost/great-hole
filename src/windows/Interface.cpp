@@ -22,9 +22,9 @@
 #include "Manager.hpp"
 #include "PolicyEngine.hpp"
 #include "RoutingModeWinDivert.hpp"
+#include "SplitRule.hpp"
 #include "Strings.hpp"
 #include "VpnClient.hpp"
-#include "VpnSplitRule.hpp"
 #include "WfpInspector.hpp"
 #include "WinDivertDriver.hpp"
 #include "WindowsService.hpp"
@@ -84,8 +84,8 @@ public:
 
 private:
   struct PlatformContext {
-    std::shared_ptr<gh::VpnSplitRule> VpnSplitRule;
-    std::shared_ptr<gh::VpnSplitRule> DnsCacheSplitRule;
+    std::shared_ptr<gh::SplitRule> VpnSplitRule;
+    std::shared_ptr<gh::SplitRule> DnsCacheSplitRule;
     std::shared_ptr<gh::policy::PolicyEngine> PolicyEngine;
     std::shared_ptr<gh::windows::network::InterfaceMonitor> InterfaceMonitor;
     std::unique_ptr<gh::VpnClient> Client;
@@ -211,8 +211,8 @@ auto PlatformImpl::StartEngine(DataPlaneCallbacks& callbacks) -> std::error_code
     assert(!context.PolicyEngine);
     assert(!context.InterfaceMonitor);
     assert(!context.Client);
-    context.VpnSplitRule = std::make_shared<gh::VpnSplitRule>();
-    context.DnsCacheSplitRule = std::make_shared<gh::VpnSplitRule>();
+    context.VpnSplitRule = std::make_shared<gh::SplitRule>("Vpn");
+    context.DnsCacheSplitRule = std::make_shared<gh::SplitRule>("DnsCache");
     context.PolicyEngine = std::make_shared<gh::policy::PolicyEngine>(_IoContext.get_executor(), context.VpnSplitRule,
                                                                       context.DnsCacheSplitRule);
     context.InterfaceMonitor = std::make_shared<gh::windows::network::InterfaceMonitor>(_IoContext.get_executor());

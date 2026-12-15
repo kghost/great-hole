@@ -26,7 +26,7 @@ constexpr uint16_t kDotPort = 853;
 
 } // namespace
 
-DnsEndpointListener::DnsEndpointListener(DnsRouter& router, std::weak_ptr<VpnSplitRule> dnsCacheSplitRule,
+DnsEndpointListener::DnsEndpointListener(DnsRouter& router, std::weak_ptr<SplitRule> dnsCacheSplitRule,
                                          Interface::PolicyRule::RoutingAction dohAction)
     : _Router(router), _DnsCacheSplitRule(std::move(dnsCacheSplitRule)), _DohAction(std::move(dohAction)) {}
 

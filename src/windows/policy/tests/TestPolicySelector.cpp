@@ -12,7 +12,7 @@
 #include "PolicyRegistry.hpp"
 #include "PolicySelector.hpp"
 #include "VpnClient.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 
 using namespace gh;
 using namespace gh::policy;
@@ -31,7 +31,7 @@ TEST_F(TestPolicySelector, OutOfOrder_F_Pr_P) {
 
   PolicyRegistry reg;
   boost::asio::any_io_executor asioExecutor = ioContext.get_executor();
-  PolicySelector selector(asioExecutor, reg, std::weak_ptr<VpnSplitRule>{});
+  PolicySelector selector(asioExecutor, reg, std::weak_ptr<SplitRule>{});
 
   auto session = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "test-endpoint");
   PolicyRule endpointRule{.Action = PolicyRule::EndpointRoute{session}, .Scope = PolicyScope::SingleProcess};
@@ -77,7 +77,7 @@ TEST_F(TestPolicySelector, UnmatchedProcessDefaultsToBypass) {
 
   PolicyRegistry reg;
   boost::asio::any_io_executor asioExecutor = ioContext.get_executor();
-  PolicySelector selector(asioExecutor, reg, std::weak_ptr<VpnSplitRule>{});
+  PolicySelector selector(asioExecutor, reg, std::weak_ptr<SplitRule>{});
 
   auto localIp = boost::asio::ip::make_address("127.0.0.1").to_v4();
   auto remoteIp = boost::asio::ip::make_address("8.8.8.8").to_v4();
@@ -116,7 +116,7 @@ TEST_F(TestPolicySelector, UnmappedFlowDefaultsToBypass) {
 
   PolicyRegistry reg;
   boost::asio::any_io_executor asioExecutor = ioContext.get_executor();
-  PolicySelector selector(asioExecutor, reg, std::weak_ptr<VpnSplitRule>{});
+  PolicySelector selector(asioExecutor, reg, std::weak_ptr<SplitRule>{});
 
   auto localIp = boost::asio::ip::make_address("127.0.0.1").to_v4();
   auto remoteIp = boost::asio::ip::make_address("8.8.8.8").to_v4();
@@ -139,7 +139,7 @@ TEST_F(TestPolicySelector, UnmappedFlowDefaultsToBypass) {
 
 namespace {
 
-class MockSplitCallback : public VpnSplitRule::Callback {
+class MockSplitCallback : public SplitRule::Callback {
 public:
   MockSplitCallback(uint16_t matchPort, Interface::PolicyRule::RoutingAction action)
       : _MatchPort(matchPort), _Action(std::move(action)) {}
@@ -165,12 +165,12 @@ private:
 
 } // namespace
 
-TEST_F(TestPolicySelector, VpnSplitRouteResolvesTunnelAndDnsCallbacksAndFallsBackToBypass) {
+TEST_F(TestPolicySelector, SplitRouteResolvesTunnelAndDnsCallbacksAndFallsBackToBypass) {
   boost::asio::io_context ioContext;
   Omni::Fiber::AsioExecutor executor(ioContext.get_executor());
   Omni::Fiber::Manager manager(executor);
 
-  auto splitRule = std::make_shared<VpnSplitRule>();
+  auto splitRule = std::make_shared<SplitRule>();
   PolicyRegistry reg;
   boost::asio::any_io_executor asioExecutor = ioContext.get_executor();
   PolicySelector selector(asioExecutor, reg, splitRule);
@@ -184,7 +184,7 @@ TEST_F(TestPolicySelector, VpnSplitRouteResolvesTunnelAndDnsCallbacksAndFallsBac
   splitRule->AddCallback(dnsEndpointCallback);
   splitRule->AddCallback(dnsDiscardCallback);
 
-  PolicyRule vpnRule{.Action = PolicyRule::VpnSplitRoute{.Rules = splitRule}, .Scope = PolicyScope::ProcessSubtree};
+  PolicyRule vpnRule{.Action = PolicyRule::SplitRoute{.Rules = splitRule}, .Scope = PolicyScope::ProcessSubtree};
   reg.AddPathRule("C:\\App\\vpn.exe", vpnRule);
 
   auto localIp = boost::asio::ip::make_address("127.0.0.1").to_v4();
@@ -249,7 +249,7 @@ TEST_F(TestPolicySelector, VpnSplitRouteResolvesTunnelAndDnsCallbacksAndFallsBac
 }
 
 TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
-  class MockDnsCacheCallback : public VpnSplitRule::Callback {
+  class MockDnsCacheCallback : public SplitRule::Callback {
   public:
     MockDnsCacheCallback(std::weak_ptr<DnsPacketEndpoint> listener, Interface::PolicyRule::RoutingAction dohAction)
         : _Listener(std::move(listener)), _DohAction(std::move(dohAction)) {}
@@ -280,8 +280,8 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
   Omni::Fiber::AsioExecutor executor(ioContext.get_executor());
   Omni::Fiber::Manager manager(executor);
 
-  auto vpnSplitRule = std::make_shared<VpnSplitRule>();
-  auto dnsCacheSplitRule = std::make_shared<VpnSplitRule>();
+  auto vpnSplitRule = std::make_shared<SplitRule>();
+  auto dnsCacheSplitRule = std::make_shared<SplitRule>();
   auto listenerSentinel = std::make_shared<int>(1);
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
   std::shared_ptr<DnsPacketEndpoint> dnsListener(
@@ -305,8 +305,7 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
         selector.GetProcessTreeTracker().AddProcess(3001, 0, dnsCachePid, "C:\\Windows\\System32\\svchost.exe");
     auto regRes = selector.GetProcessTreeTracker().RegisterProcessPolicy(
         node.ProcessSequence,
-        PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = dnsCacheSplitRule},
-                   .Scope = PolicyScope::SingleProcess});
+        PolicyRule{.Action = PolicyRule::SplitRoute{.Rules = dnsCacheSplitRule}, .Scope = PolicyScope::SingleProcess});
     EXPECT_TRUE(regRes.has_value());
 
     // 1. UDP:53 -> DnsForwardRoute

@@ -27,7 +27,7 @@
 #include "RoutingModeAndroid.hpp"
 #include "Utils/Overload.hpp"
 #include "VpnClient.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 
 namespace gh::Interface {
 
@@ -223,7 +223,7 @@ auto PlatformImpl::StartVpnWithFd(int tunFd, int32_t /*mtu*/, std::span<uint8_t>
       co_return;
     }
     auto routingMode =
-        std::make_unique<gh::RoutingModeAndroid>(context.PolicyResolver, std::weak_ptr<gh::VpnSplitRule>{});
+        std::make_unique<gh::RoutingModeAndroid>(context.PolicyResolver, std::weak_ptr<gh::SplitRule>{});
     routingMode->SetTunFd(tunFd);
     auto err = co_await context.Client->Start(std::move(routingMode), std::move(key));
     promise.set_value(err);

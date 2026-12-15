@@ -16,7 +16,7 @@
 #include "Filter.hpp"
 #include "FilterXor.hpp"
 #include "InterfaceCommonTypes.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 
 namespace gh {
 
@@ -110,8 +110,8 @@ protected:
                                   const ConnectionTracker::ConnectionKey& key)
       -> Interface::PolicyRule::RoutingAction {
     auto action = policyResolver.ResolvePolicy(key);
-    if (const auto* splitRoute = std::get_if<Interface::PolicyRule::VpnSplitRoute>(&action)) {
-      action = VpnSplitRule::ResolveRoute(*splitRoute, key);
+    if (const auto* splitRoute = std::get_if<Interface::PolicyRule::SplitRoute>(&action)) {
+      action = SplitRule::ResolveRoute(*splitRoute, key);
     }
     return action;
   }

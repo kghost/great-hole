@@ -1390,7 +1390,7 @@ TEST(VpnClientTest, LifecycleCallbacksSplitRuleAndGetConnections) {
 
   manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
     auto& current = co_await Omni::Fiber::GetCurrentOmniFiber();
-    auto splitRule = std::make_shared<VpnSplitRule>();
+    auto splitRule = std::make_shared<SplitRule>("Vpn");
     MockDataPlaneCallbacks callbacks;
 
     auto client = std::make_shared<VpnClient>(io.get_executor(), callbacks);
@@ -1406,7 +1406,7 @@ TEST(VpnClientTest, LifecycleCallbacksSplitRuleAndGetConnections) {
     }
     callbacks.VpnEvents.clear();
 
-    // 2. Start with a mock endpoint succeeds and registers VpnSplitRule callback
+    // 2. Start with a mock endpoint succeeds and registers SplitRule callback
     auto mockTun = std::make_shared<MockEndpoint>();
     auto udpServer = std::make_shared<UdpDynMux>(
         io.get_executor(), boost::asio::ip::udp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
@@ -1447,9 +1447,9 @@ TEST(VpnClientTest, LifecycleCallbacksSplitRuleAndGetConnections) {
     }
     EXPECT_FALSE(client->Resolve(otherUdpKey).has_value());
 
-    auto splitRoute = Interface::PolicyRule::VpnSplitRoute{.Rules = splitRule};
+    auto splitRoute = Interface::PolicyRule::SplitRoute{.Rules = splitRule};
     EXPECT_TRUE(std::holds_alternative<Interface::PolicyRule::ByPassRoute>(
-        VpnSplitRule::ResolveRoute(splitRoute, matchingUdpKey)));
+        SplitRule::ResolveRoute(splitRoute, matchingUdpKey)));
 
     // 3. Send a packet and verify GetConnections() reports the tracked entry
     auto srcIp = boost::asio::ip::make_address_v4("10.0.0.1");
@@ -1468,7 +1468,7 @@ TEST(VpnClientTest, LifecycleCallbacksSplitRuleAndGetConnections) {
       EXPECT_EQ(connections[0].Mark, "Discard");
     }
 
-    // 4. Stop emits Stopping -> Stopped and unregisters VpnSplitRule callback
+    // 4. Stop emits Stopping -> Stopped and unregisters SplitRule callback
     EXPECT_FALSE(co_await client->Stop());
     EXPECT_EQ(callbacks.VpnEvents.size(), 4U);
     if (callbacks.VpnEvents.size() == 4U) {

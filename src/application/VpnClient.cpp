@@ -407,7 +407,7 @@ auto VpnClient::ChannelSideEndpoint::Write(Packet& packet, Cancel& cancel) -> Om
 VpnClient::RunningContext::RunningContext(VpnClient& parent, std::unique_ptr<RoutingMode> mode,
                                           std::shared_ptr<Endpoint> tun, std::shared_ptr<gh::UdpDynMux> udpDynMux,
                                           std::vector<std::shared_ptr<Filter>> filters,
-                                          std::weak_ptr<gh::VpnSplitRule> vpnSplitRule)
+                                          std::weak_ptr<gh::SplitRule> vpnSplitRule)
     : Mode(std::move(mode)), Tun(std::move(tun)), UdpDynMux(std::move(udpDynMux)), Filters(std::move(filters)),
       VpnSplitRule(std::move(vpnSplitRule)),
       TunSide(std::make_shared<TunSideEndpoint>(parent, *parent._ConnectionTracker, *Mode)) {
@@ -432,7 +432,7 @@ auto VpnClient::GetName() const -> std::string {
 auto VpnClient::Start() -> Omni::Fiber::Coroutine<ErrorCode> { co_return std::make_error_code(std::errc::invalid_argument); }
 
 auto VpnClient::Start(std::unique_ptr<RoutingMode> routingMode, std::vector<char> encryptionKey,
-                      std::weak_ptr<VpnSplitRule> vpnSplitRule) -> Omni::Fiber::Coroutine<ErrorCode> {
+                      std::weak_ptr<SplitRule> vpnSplitRule) -> Omni::Fiber::Coroutine<ErrorCode> {
   if (_State == State::kRunning) {
     co_return ErrorCode{};
   }

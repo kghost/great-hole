@@ -21,7 +21,7 @@ flowchart TD
 ### Design Invariants
 
 1. **Zero Third-Party Dependencies**: Headers in `src/interface` include only C++23 standard library headers (`<array>`, `<cstdint>`, `<expected>`, `<memory>`, `<optional>`, `<set>`, `<span>`, `<string>`, `<system_error>`, `<unordered_map>`, `<variant>`, `<vector>`). No Boost, Win32 SDK, OmniFiber, or WinDivert headers may leak into `src/interface`.
-2. **No Implementation Coupling**: Concrete engine types (`gh::VpnClientSession`, `gh::VpnSplitRule`) are forward-declared in `InterfaceCommonTypes.hpp` and exposed strictly as opaque `std::weak_ptr` handles. This prevents circular dependencies between `interface`, `application`, `dns`, and `windows/policy`, while allowing internal modules to pass strongly typed handles through the public API without casting or integer ID lookup tables.
+2. **No Implementation Coupling**: Concrete engine types (`gh::VpnClientSession`, `gh::SplitRule`) are forward-declared in `InterfaceCommonTypes.hpp` and exposed strictly as opaque `std::weak_ptr` handles. This prevents circular dependencies between `interface`, `application`, `dns`, and `windows/policy`, while allowing internal modules to pass strongly typed handles through the public API without casting or integer ID lookup tables.
 3. **Synchronous Contract Over Asynchronous Backends**: `PlatformInterface` exposes synchronous C++ methods (returning `std::error_code`, `std::expected`, or values directly) while platform implementations (such as `PlatformImpl` in `src/windows/Interface.cpp`) marshal calls onto their internal Boost.Asio / OmniFiber event loops.
 
 ---
@@ -63,7 +63,7 @@ class PlatformInterface
 ### Opaque `std::weak_ptr` Handles
 
 - `VpnEndpoint = std::weak_ptr<gh::VpnClientSession>`
-- `PolicyRule::VpnSplitRoute::Rules = std::weak_ptr<gh::VpnSplitRule>`
+- `PolicyRule::SplitRoute::Rules = std::weak_ptr<gh::SplitRule>`
 
 Using `std::weak_ptr` instead of raw pointers or `std::shared_ptr` ensures:
 

@@ -13,7 +13,7 @@
 #include "InterfaceCommonTypes.hpp"
 #include "Packet.hpp"
 #include "Pipe.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 
 namespace gh::dns {
 
@@ -21,10 +21,10 @@ class DnsRouter;
 
 class DnsEndpointListener : public DnsPacketEndpoint,
                             public DnsListenerBase,
-                            public VpnSplitRule::Callback,
+                            public SplitRule::Callback,
                             public std::enable_shared_from_this<DnsEndpointListener> {
 public:
-  explicit DnsEndpointListener(DnsRouter& router, std::weak_ptr<VpnSplitRule> dnsCacheSplitRule,
+  explicit DnsEndpointListener(DnsRouter& router, std::weak_ptr<SplitRule> dnsCacheSplitRule,
                                Interface::PolicyRule::RoutingAction dohAction = Interface::PolicyRule::ByPassRoute{});
   ~DnsEndpointListener() override;
 
@@ -54,7 +54,7 @@ protected:
 
 private:
   DnsRouter& _Router;
-  std::weak_ptr<VpnSplitRule> _DnsCacheSplitRule;
+  std::weak_ptr<SplitRule> _DnsCacheSplitRule;
   Interface::PolicyRule::RoutingAction _DohAction;
   Omni::Fiber::Pipe<Packet> _QueryPipe;
   Omni::Fiber::Pipe<Packet> _ResponsePipe;

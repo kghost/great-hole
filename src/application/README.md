@@ -53,7 +53,7 @@ The `great-hole-application` module provides high-level application components f
 
 *   `VpnClient` persists registered `VpnClientSession` instances (`AddEndpoint` / `RemoveEndpoint`) across `Start(...)` / `Stop()` cycles, allowing endpoints to be added before `Start(...)`.
 *   `VpnClient::Start(routingMode, encryptionKey, vpnSplitRule)` creates the per-run TUN/WinDivert `Endpoint`, `UdpDynMux`, and `Filter` list via `RoutingMode`, starts the data plane pipelines, and emits `DataPlaneCallbacks::OnVpnStateChanged(...)`.
-*   `VpnClient` implements `VpnSplitRule::Callback` to register the tunnel's `UdpDynMux` local UDP port (`GetLocalPort()`) with the per-run `vpnSplitRule` passed to `Start(...)` (resolving tunnel transport packets to `PolicyRule::ByPassRoute{}`) and unregisters and releases it on `Stop()`.
+*   `VpnClient` implements `SplitRule::Callback` to register the tunnel's `UdpDynMux` local UDP port (`GetLocalPort()`) with the per-run `vpnSplitRule` passed to `Start(...)` (resolving tunnel transport packets to `PolicyRule::ByPassRoute{}`) and unregisters and releases it on `Stop()`.
 *   Integrates with `ConnectionTracker` to trace incoming/outgoing packets, exposes `GetConnections()` across platforms, and supports runtime TUN migration (`MigrateTun`).
 
 ---

@@ -10,8 +10,8 @@
 namespace gh::policy {
 
 PolicySelector::PolicySelector(boost::asio::any_io_executor& executor, const PolicyRegistry& registry,
-                               std::weak_ptr<VpnSplitRule> vpnSplitRule,
-                               std::weak_ptr<VpnSplitRule> dnsCacheSplitRule)
+                               std::weak_ptr<SplitRule> vpnSplitRule,
+                               std::weak_ptr<SplitRule> dnsCacheSplitRule)
     : _TreeTracker(
           std::make_shared<ProcessTreeTracker>(executor, registry, std::move(vpnSplitRule), std::move(dnsCacheSplitRule))) {}
 
@@ -22,8 +22,8 @@ auto PolicySelector::ResolvePolicy(const ConnectionTracker::ConnectionKey& key)
     auto action = _TreeTracker->GetAction(process.value());
     if (action.has_value()) {
       auto resolvedAction = action.value();
-      if (const auto* splitRoute = std::get_if<Interface::PolicyRule::VpnSplitRoute>(&resolvedAction)) {
-        resolvedAction = VpnSplitRule::ResolveRoute(*splitRoute, key);
+      if (const auto* splitRoute = std::get_if<Interface::PolicyRule::SplitRoute>(&resolvedAction)) {
+        resolvedAction = SplitRule::ResolveRoute(*splitRoute, key);
       }
       BOOST_LOG_SEV(_Logger, boost::log::trivial::trace)
           << "ResolvePolicy: key=" << key << " process=" << process.value()

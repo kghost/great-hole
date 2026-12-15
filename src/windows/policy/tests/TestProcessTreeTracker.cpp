@@ -26,7 +26,7 @@ protected:
   ProcessTreeTracker tracker;
 
   TestProcessTreeTracker()
-      : ioContext(), registry(), tracker(ioContext.get_executor(), registry, std::weak_ptr<VpnSplitRule>{}) {}
+      : ioContext(), registry(), tracker(ioContext.get_executor(), registry, std::weak_ptr<SplitRule>{}) {}
 
   void RunPending() {
     if (!tracker._TaskQueue.IsEmpty()) {
@@ -226,7 +226,7 @@ TEST_F(TestProcessTreeTracker, QueryActionForLiveProcessByOpenProcess) {
   EXPECT_TRUE(std::holds_alternative<PolicyRule::DiscardRoute>(action.value()));
 }
 
-TEST_F(TestProcessTreeTracker, RegisterPolicyForVpnProcessRequiresVpnSplitRouteAndSubtree) {
+TEST_F(TestProcessTreeTracker, RegisterPolicyForVpnProcessRequiresSplitRouteAndSubtree) {
   DWORD currentPid = GetCurrentProcessId();
   auto currentSeqOpt = gh::GetProcessSequence(currentPid);
   ASSERT_TRUE(currentSeqOpt.has_value());
@@ -239,17 +239,15 @@ TEST_F(TestProcessTreeTracker, RegisterPolicyForVpnProcessRequiresVpnSplitRouteA
       currentSeq, PolicyRule{.Action = PolicyRule::ByPassRoute{}, .Scope = PolicyScope::ProcessSubtree});
   EXPECT_FALSE(resBypass.has_value());
 
-  // Reject VpnSplitRoute with SingleProcess scope on _CurrentProcess
-  auto splitRule = std::make_shared<VpnSplitRule>();
-  auto resSingle =
-      tracker.RegisterProcessPolicy(currentSeq, PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = splitRule},
-                                                           .Scope = PolicyScope::SingleProcess});
+  // Reject SplitRoute with SingleProcess scope on _CurrentProcess
+  auto splitRule = std::make_shared<SplitRule>("Vpn");
+  auto resSingle = tracker.RegisterProcessPolicy(
+      currentSeq, PolicyRule{.Action = PolicyRule::SplitRoute{.Rules = splitRule}, .Scope = PolicyScope::SingleProcess});
   EXPECT_FALSE(resSingle.has_value());
 
-  // Accept VpnSplitRoute with ProcessSubtree scope on _CurrentProcess
-  auto resValid =
-      tracker.RegisterProcessPolicy(currentSeq, PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = splitRule},
-                                                           .Scope = PolicyScope::ProcessSubtree});
+  // Accept SplitRoute with ProcessSubtree scope on _CurrentProcess
+  auto resValid = tracker.RegisterProcessPolicy(
+      currentSeq, PolicyRule{.Action = PolicyRule::SplitRoute{.Rules = splitRule}, .Scope = PolicyScope::ProcessSubtree});
   EXPECT_TRUE(resValid.has_value());
 }
 
@@ -350,8 +348,8 @@ TEST_F(TestProcessTreeTracker, ApplyPathRuleUpdatesExistingProcessesSingleProces
 TEST(TestProcessTreeTrackerDnsCache, BindBeforeAndAfterAddProcessAndProtectPolicy) {
   boost::asio::io_context ioContext;
   PolicyRegistry registry;
-  auto vpnSplitRule = std::make_shared<VpnSplitRule>();
-  auto dnsCacheSplitRule = std::make_shared<VpnSplitRule>();
+  auto vpnSplitRule = std::make_shared<SplitRule>("Vpn");
+  auto dnsCacheSplitRule = std::make_shared<SplitRule>("DnsCache");
   ProcessTreeTracker tracker(ioContext.get_executor(), registry, vpnSplitRule, dnsCacheSplitRule);
 
   // Bind Dnscache before process arrives (SCM notification beats ETW Process Start)
@@ -359,10 +357,10 @@ TEST(TestProcessTreeTrackerDnsCache, BindBeforeAndAfterAddProcessAndProtectPolic
   const auto& dnsProc1 = tracker.AddProcess(5001, 0, 5001, "C:\\Windows\\System32\\svchost.exe");
   auto action1 = tracker.GetAction(dnsProc1.ProcessId);
   ASSERT_TRUE(action1.has_value());
-  ASSERT_TRUE(std::holds_alternative<PolicyRule::VpnSplitRoute>(*action1));
-  EXPECT_EQ(std::get<PolicyRule::VpnSplitRoute>(*action1).Rules.lock(), dnsCacheSplitRule);
+  ASSERT_TRUE(std::holds_alternative<PolicyRule::SplitRoute>(*action1));
+  EXPECT_EQ(std::get<PolicyRule::SplitRoute>(*action1).Rules.lock(), dnsCacheSplitRule);
 
-  // RegisterProcessPolicy with non-VpnSplitRoute is rejected for Dnscache process
+  // RegisterProcessPolicy with non-SplitRoute is rejected for Dnscache process
   auto overrideRes =
       tracker.RegisterProcessPolicy(5001, PolicyRule{.Action = PolicyRule::ByPassRoute{}, .Scope = PolicyScope::SingleProcess});
   EXPECT_FALSE(overrideRes.has_value());
@@ -373,15 +371,15 @@ TEST(TestProcessTreeTrackerDnsCache, BindBeforeAndAfterAddProcessAndProtectPolic
   tracker.ApplyPathRule("C:\\Windows\\System32\\svchost.exe", pathRule);
   auto actionAfterPath = tracker.GetAction(dnsProc1.ProcessId);
   ASSERT_TRUE(actionAfterPath.has_value());
-  EXPECT_TRUE(std::holds_alternative<PolicyRule::VpnSplitRoute>(*actionAfterPath));
+  EXPECT_TRUE(std::holds_alternative<PolicyRule::SplitRoute>(*actionAfterPath));
 
   // Rebind to a new Dnscache process (existing in process map)
   const auto& dnsProc2 = tracker.AddProcess(5002, 0, 5002, "C:\\Windows\\System32\\svchost.exe");
   tracker.SetDnsCacheProcess(5002);
   auto action2 = tracker.GetAction(dnsProc2.ProcessId);
   ASSERT_TRUE(action2.has_value());
-  ASSERT_TRUE(std::holds_alternative<PolicyRule::VpnSplitRoute>(*action2));
-  EXPECT_EQ(std::get<PolicyRule::VpnSplitRoute>(*action2).Rules.lock(), dnsCacheSplitRule);
+  ASSERT_TRUE(std::holds_alternative<PolicyRule::SplitRoute>(*action2));
+  EXPECT_EQ(std::get<PolicyRule::SplitRoute>(*action2).Rules.lock(), dnsCacheSplitRule);
 
   // Previous process falls back to normal path rule evaluation
   auto oldAction = tracker.GetAction(dnsProc1.ProcessId);

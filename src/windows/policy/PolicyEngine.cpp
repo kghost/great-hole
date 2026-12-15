@@ -11,8 +11,8 @@
 
 namespace gh::policy {
 
-PolicyEngine::PolicyEngine(boost::asio::any_io_executor executor, std::weak_ptr<VpnSplitRule> vpnSplitRule,
-                           std::weak_ptr<VpnSplitRule> dnsCacheSplitRule)
+PolicyEngine::PolicyEngine(boost::asio::any_io_executor executor, std::weak_ptr<SplitRule> vpnSplitRule,
+                           std::weak_ptr<SplitRule> dnsCacheSplitRule)
     : _Executor(std::move(executor)),
       _Selector(_Executor, _Registry, std::move(vpnSplitRule), std::move(dnsCacheSplitRule)),
       _Sniffer(std::make_shared<gh::WinDivertFlowSniffer>(_Executor, _Selector.GetFlowTracker())),

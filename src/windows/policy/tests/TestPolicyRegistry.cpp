@@ -4,7 +4,7 @@
 #include <gtest/gtest.h>
 
 #include "PolicyRegistry.hpp"
-#include "VpnSplitRule.hpp"
+#include "SplitRule.hpp"
 
 using namespace gh;
 using namespace gh::policy;
@@ -63,13 +63,18 @@ TEST_F(TestPolicyRegistry, PolicyRuleToStringFormat) {
   PolicyRule endpointRule{.Action = PolicyRule::EndpointRoute{}, .Scope = PolicyScope::ProcessSubtree};
   EXPECT_EQ(PolicyRuleToString(endpointRule), "Rule(Action=Endpoint[Invalid], Scope=ProcessSubtree)");
 
-  PolicyRule invalidSplitRule{.Action = PolicyRule::VpnSplitRoute{}, .Scope = PolicyScope::ProcessSubtree};
-  EXPECT_EQ(PolicyRuleToString(invalidSplitRule), "Rule(Action=VpnSplit[Invalid], Scope=ProcessSubtree)");
+  PolicyRule invalidSplitRule{.Action = PolicyRule::SplitRoute{}, .Scope = PolicyScope::ProcessSubtree};
+  EXPECT_EQ(PolicyRuleToString(invalidSplitRule), "Rule(Action=Split[Invalid], Scope=ProcessSubtree)");
 
-  auto splitRule = std::make_shared<VpnSplitRule>();
-  PolicyRule validSplitRule{.Action = PolicyRule::VpnSplitRoute{.Rules = splitRule},
-                            .Scope = PolicyScope::ProcessSubtree};
-  EXPECT_EQ(PolicyRuleToString(validSplitRule), "Rule(Action=VpnSplit, Scope=ProcessSubtree)");
+  auto unnamedSplitRule = std::make_shared<SplitRule>();
+  PolicyRule validUnnamedSplitRule{.Action = PolicyRule::SplitRoute{.Rules = unnamedSplitRule},
+                                   .Scope = PolicyScope::ProcessSubtree};
+  EXPECT_EQ(PolicyRuleToString(validUnnamedSplitRule), "Rule(Action=Split, Scope=ProcessSubtree)");
+
+  auto namedSplitRule = std::make_shared<SplitRule>("DnsCache");
+  PolicyRule validNamedSplitRule{.Action = PolicyRule::SplitRoute{.Rules = namedSplitRule},
+                                 .Scope = PolicyScope::SingleProcess};
+  EXPECT_EQ(PolicyRuleToString(validNamedSplitRule), "Rule(Action=Split[DnsCache], Scope=SingleProcess)");
 
   PolicyRule invalidDnsRule{.Action = PolicyRule::DnsForwardRoute{}, .Scope = PolicyScope::SingleProcess};
   EXPECT_EQ(PolicyRuleToString(invalidDnsRule), "Rule(Action=DnsForward[Invalid], Scope=SingleProcess)");

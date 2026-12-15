@@ -103,7 +103,7 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
 
 ## VpnClient & RoutingMode Architecture
 
-`VpnClient` (`VpnClient.hpp/.cpp`) is a single platform-agnostic data-plane engine inheriting from `ServiceBase`, `UdpDynMux::ChannelNotification`, and `VpnSplitRule::Callback`. It owns a `ConnectionTracker` (`_ConnectionTracker`) and a persistent set of `VpnClientSession` instances (`_Sessions`), while taking ownership of a polymorphic `std::unique_ptr<RoutingMode>` per active run inside `_RunningContext`.
+`VpnClient` (`VpnClient.hpp/.cpp`) is a single platform-agnostic data-plane engine inheriting from `ServiceBase`, `UdpDynMux::ChannelNotification`, and `SplitRule::Callback`. It owns a `ConnectionTracker` (`_ConnectionTracker`) and a persistent set of `VpnClientSession` instances (`_Sessions`), while taking ownership of a polymorphic `std::unique_ptr<RoutingMode>` per active run inside `_RunningContext`.
 
 ### `RoutingMode` Architecture (`RoutingMode.hpp`, `RoutingModeTun.hpp/.cpp`, `tests/RoutingModeForTests.hpp`)
 
@@ -120,7 +120,7 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
   - `SelectInput(const ConnectionTracker::ConnectionKey& key, const std::weak_ptr<VpnClientSession>& session) -> std::optional<ConnectionTracker::Selector::Action>`
   - Stack-allocated `RoutingMode::OutputSelector` and `RoutingMode::InputSelector` adapters implement `ConnectionTracker::Selector` without heap allocation.
 - **`RoutingModeTun` (Direct TUN Routing Base)**:
-  - `SelectOutput`: Resolves `VpnPolicyResolverCallback` (and `VpnSplitRule`) into `Bypass`, `Discard`, `RouteVia{session}`, or `DnsForward{listener}` with no NAT (`std::monostate{}`).
+  - `SelectOutput`: Resolves `VpnPolicyResolverCallback` (and `SplitRule`) into `Bypass`, `Discard`, `RouteVia{session}`, or `DnsForward{listener}` with no NAT (`std::monostate{}`).
   - `SelectInput`: Returns `RouteVia{session}` (no NAT) for valid sessions (or `std::nullopt` if expired) so unsolicited inbound flows bind to the originating session and outbound replies route back through it.
   - Leaves `CreateEndpoint(executor)` pure virtual so platform subclasses (such as `RoutingModeAndroid` in `src/android/RoutingModeAndroid.hpp/.cpp`) own OS-specific TUN endpoint creation.
 - **`RoutingModeAndroid` (`src/android/RoutingModeAndroid.hpp/.cpp`)**:
@@ -134,7 +134,7 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
 
 - **Construction**: `VpnClient(executor, callbacks)` initializes `_ConnectionTracker` and the persistent session registry (`_Sessions`).
 - **`RunningContext` (`std::optional<RunningContext> _RunningContext`)**: Groups all objects whose lifecycle is bounded by a single `Start()` / `Stop()` run (`Mode` (`std::unique_ptr<RoutingMode>`), `Tun`, `UdpDynMux`, `Filters`, `VpnSplitRule`, `TunSide`, `TunPipeline`, and `ChannelCall`). `GetRoutingMode()` returns `std::optional<std::reference_wrapper<RoutingMode>>` while active.
-- **`Start(routingMode, encryptionKey, vpnSplitRule)`**: Emits `OnVpnStateChanged(Starting)`, attaches `_ConnectionTracker` to `routingMode`, creates `Tun`, `UdpDynMux`, and `Filters` via `routingMode`, emplaces `_RunningContext` (with `vpnSplitRule`), runs `ServiceBase::Start()` (starting `Mode`, `_ConnectionTracker`, `Tun`, `UdpDynMux`, `TunSide`, and `TunPipeline`, rolling back `Mode->Stop()` and resetting `_RunningContext` on failure, and registering itself as a `VpnSplitRule::Callback` with `_RunningContext->VpnSplitRule` at the end of `DoStart()` so `Resolve(...)` maps UDP connections on `GetLocalPort()` to `PolicyRule::ByPassRoute{}`), and emits `OnVpnStateChanged(Running)` (or `Failed` on error).
+- **`Start(routingMode, encryptionKey, vpnSplitRule)`**: Emits `OnVpnStateChanged(Starting)`, attaches `_ConnectionTracker` to `routingMode`, creates `Tun`, `UdpDynMux`, and `Filters` via `routingMode`, emplaces `_RunningContext` (with `vpnSplitRule`), runs `ServiceBase::Start()` (starting `Mode`, `_ConnectionTracker`, `Tun`, `UdpDynMux`, `TunSide`, and `TunPipeline`, rolling back `Mode->Stop()` and resetting `_RunningContext` on failure, and registering itself as a `SplitRule::Callback` with `_RunningContext->VpnSplitRule` at the end of `DoStart()` so `Resolve(...)` maps UDP connections on `GetLocalPort()` to `PolicyRule::ByPassRoute{}`), and emits `OnVpnStateChanged(Running)` (or `Failed` on error).
 - **`Stop()` & `DoGracefulStop()`**: Emits `OnVpnStateChanged(Stopping)` and calls `ServiceBase::Stop()`, which unregisters its callback from `_RunningContext->VpnSplitRule`, stops `TunPipeline`, stops `TunSide` (closing its `_Pipe` so any in-flight `PushIncoming` calls fail fast instead of deadlocking), stops all active sessions in `_Sessions` via `StopEndpoint(session)` (transitioning every session back to `State::kNone`) and tears down `DnsPipelines`, stops `UdpDynMux`, `Tun`, `_ConnectionTracker`, and `Mode`, closes `ChannelCall`, resets `_RunningContext` (destroying `Mode` and releasing `VpnSplitRule`), and emits `OnVpnStateChanged(Stopped)`. Crucially, `_Sessions` is **not** cleared on `Stop()`, so registered `VpnClientSession` instances and external `std::weak_ptr<VpnClientSession>` (`VpnEndpoint`) handles remain valid across `Start()` / `Stop()` cycles.
 
 ### Session Lifecycle & State Machine

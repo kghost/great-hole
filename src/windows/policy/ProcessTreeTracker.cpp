@@ -80,8 +80,8 @@ void StopOrphanedSessions(gh::base::ComponentLogger& logger) {
 } // namespace
 
 ProcessTreeTracker::ProcessTreeTracker(boost::asio::any_io_executor executor, const PolicyRegistry& registry,
-                                       std::weak_ptr<VpnSplitRule> vpnSplitRule,
-                                       std::weak_ptr<VpnSplitRule> dnsCacheSplitRule)
+                                       std::weak_ptr<SplitRule> vpnSplitRule,
+                                       std::weak_ptr<SplitRule> dnsCacheSplitRule)
     : _Executor(std::move(executor)), _TaskQueue(_Executor), _Registry(registry),
       _VpnSplitRule(std::move(vpnSplitRule)), _DnsCacheSplitRule(std::move(dnsCacheSplitRule)) {
   WithProcessHandle(GetCurrentProcessId(), [this](std::optional<HANDLE> handle) -> Nothing {
@@ -124,9 +124,9 @@ auto ProcessTreeTracker::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
 
   BuildInitialSnapshot();
 
-  auto result =
-      RegisterProcessPolicy(_CurrentProcess, PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = _VpnSplitRule},
-                                                        .Scope = PolicyScope::ProcessSubtree});
+  auto result = RegisterProcessPolicy(
+      _CurrentProcess,
+      PolicyRule{.Action = PolicyRule::SplitRoute{.Rules = _VpnSplitRule}, .Scope = PolicyScope::ProcessSubtree});
   assert(result.has_value());
 
   _EtwThread = std::thread([this]() -> void { EtwThreadProc(); });
@@ -191,8 +191,8 @@ void ProcessTreeTracker::EvaluatePolicyLocked(ProcessNode& node) {
   }
 
   if (_DnsCacheProcess.has_value() && node.ProcessSequence == *_DnsCacheProcess && !_DnsCacheSplitRule.expired()) {
-    node.Policy = PolicyRule{.Action = PolicyRule::VpnSplitRoute{.Rules = _DnsCacheSplitRule},
-                             .Scope = PolicyScope::SingleProcess};
+    node.Policy =
+        PolicyRule{.Action = PolicyRule::SplitRoute{.Rules = _DnsCacheSplitRule}, .Scope = PolicyScope::SingleProcess};
     return;
   }
 
@@ -228,11 +228,11 @@ void ProcessTreeTracker::EvaluatePolicyLocked(ProcessNode& node) {
 auto ProcessTreeTracker::RegisterProcessPolicy(Interface::ProcessSequence process, const PolicyRule& rule)
     -> std::expected<void, std::string> {
   if (process == _CurrentProcess &&
-      (!std::holds_alternative<PolicyRule::VpnSplitRoute>(rule.Action) || rule.Scope != PolicyScope::ProcessSubtree)) {
+      (!std::holds_alternative<PolicyRule::SplitRoute>(rule.Action) || rule.Scope != PolicyScope::ProcessSubtree)) {
     return std::unexpected("Cannot register policy for VPN process");
   }
   if (_DnsCacheProcess.has_value() && process == *_DnsCacheProcess &&
-      (!std::holds_alternative<PolicyRule::VpnSplitRoute>(rule.Action) || rule.Scope != PolicyScope::SingleProcess)) {
+      (!std::holds_alternative<PolicyRule::SplitRoute>(rule.Action) || rule.Scope != PolicyScope::SingleProcess)) {
     return std::unexpected("Cannot register policy for Dnscache process");
   }
 
@@ -271,7 +271,7 @@ void ProcessTreeTracker::SetDnsCacheProcess(std::optional<Interface::ProcessSequ
     auto it = _ProcessMap.find(*_DnsCacheProcess);
     if (it != _ProcessMap.end()) {
       PolicyRule rule{
-          .Action = PolicyRule::VpnSplitRoute{.Rules = _DnsCacheSplitRule},
+          .Action = PolicyRule::SplitRoute{.Rules = _DnsCacheSplitRule},
           .Scope = PolicyScope::SingleProcess,
       };
       BOOST_LOG_SEV(_Logger, boost::log::trivial::info)

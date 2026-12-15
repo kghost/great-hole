@@ -180,7 +180,7 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
   - Closes `_Socket`, canceling pending asynchronous receive operations.
 
 #### Packet-Endpoint Listener (`DnsEndpointListener`)
-- Inherits `gh::Endpoint`, `DnsListenerBase`, `gh::VpnSplitRule::Callback`, and `std::enable_shared_from_this<DnsEndpointListener>`.
+- Inherits `gh::Endpoint`, `DnsListenerBase`, `gh::SplitRule::Callback`, and `std::enable_shared_from_this<DnsEndpointListener>`.
 - Owns two internal `Omni::Fiber::Pipe<Packet>` queues (`_QueryPipe` and `_ResponsePipe`):
   - `Endpoint::Write(packet, cancel)` pushes outbound IPv4/IPv6 + UDP DNS query packets into `_QueryPipe`.
   - `Endpoint::Read(packet, cancel)` pops synthesized inbound IPv4/IPv6 + UDP DNS reply packets from `_ResponsePipe` (returning `kEndOfStream` on shutdown).
@@ -287,19 +287,19 @@ The `DnsForwarder` module provides a multi-upstream DNS forwarding service desig
 
 ### 3.5 Composite Service & Construction-Time Configuration (`DnsForwarder`)
 
-`DnsForwarder` is the top-level composite `gh::ServiceBase` subclass (and `gh::VpnSplitRule::Callback` implementation) that coordinates all subordinate components. It is configured deterministically upon construction via `gh::Interface::DnsForwarderConfiguration` (and an optional `std::weak_ptr<VpnSplitRule>`) and remains immutable during execution.
+`DnsForwarder` is the top-level composite `gh::ServiceBase` subclass (and `gh::SplitRule::Callback` implementation) that coordinates all subordinate components. It is configured deterministically upon construction via `gh::Interface::DnsForwarderConfiguration` (and an optional `std::weak_ptr<SplitRule>`) and remains immutable during execution.
 
 - **Component Ownership**:
   - `_Router`: `std::shared_ptr<DnsRouter>`.
   - `_Listeners`: `std::vector<std::shared_ptr<DnsListenerBase>>`.
   - `_Upstreams`: `std::vector<std::shared_ptr<DnsUpstream>>`.
-  - `_VpnSplitRule`: `std::weak_ptr<VpnSplitRule>`.
+  - `_VpnSplitRule`: `std::weak_ptr<SplitRule>`.
 - **Construction Initialization**:
   - Instantiates `DnsUpstream` instances for each key-value pair in `config.Upstreams`, forwarding `upstreamConfig.Action` (`PolicyRule::RoutingAction`).
   - Builds `DnsRouter::Configuration` resolving upstream names to `std::weak_ptr<DnsUpstream>` for the default route (`config.DefaultRoute`) and domain suffix rules (`config.Routes`).
   - Instantiates `DnsRouter` with the prepared configuration and forwarded `callbacks` reference (`DnsForwarderCallbacks&`).
   - Instantiates `DnsListener` (for `DnsListenerConfiguration`) or `DnsEndpointListener` (for `DnsEndpointListenerConfiguration`, carrying `DnsCacheSplitRule` and `DohAction`) for each entry in `config.Listeners`, connecting each listener to `_Router`.
-- **`VpnSplitRule::Callback` Integration**:
+- **`SplitRule::Callback` Integration**:
   - Implements `Resolve(const ConnectionTracker::ConnectionKey& key)` to match UDP `LocalPort` (`Ip4UdpKey` / `Ip6UdpKey`) against each `DnsUpstream::GetLocalPort()` and return `upstream->GetAction()`.
   - Registers `*this` with `_VpnSplitRule` via `AddCallback` in `DoStart()` after all upstreams have bound their sockets, and unregisters via `RemoveCallback` in `DoGracefulStop()`.
 - **Configuration Exposure (`GetConfiguration`)**:
@@ -369,7 +369,7 @@ src/dns/
 ├── DnsListenerBase.hpp    # Pure listener lifecycle/config interface unifying UDP & Endpoint listeners
 ├── DnsListener.hpp        # Inbound UDP socket listener service (ServiceBase)
 ├── DnsListener.cpp
-├── DnsEndpointListener.hpp # Packet-level gh::Endpoint DNS listener & dnscache VpnSplitRule callback
+├── DnsEndpointListener.hpp # Packet-level gh::Endpoint DNS listener & dnscache SplitRule callback
 ├── DnsEndpointListener.cpp
 ├── DnsUpstream.hpp        # Dual-stack upstream client service with fixed ephemeral port (ServiceBase)
 ├── DnsUpstream.cpp

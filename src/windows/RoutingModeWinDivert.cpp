@@ -61,7 +61,7 @@ auto GetPacketIpAddress(Packet& packet) -> std::variant<std::monostate, PacketAd
 } // namespace
 
 RoutingModeWinDivert::RoutingModeWinDivert(VpnPolicyResolverCallback& policyResolver,
-                                           std::weak_ptr<VpnSplitRule> vpnSplitRule,
+                                           std::weak_ptr<SplitRule> vpnSplitRule,
                                            WindowsLocalAddressMonitor& windowsLocalAddressMonitor,
                                            std::span<const Interface::IpAddress> addresses,
                                            std::optional<DnsForwarderOptions> dnsOptions)
@@ -139,7 +139,7 @@ auto RoutingModeWinDivert::SelectOutput(const ConnectionTracker::ConnectionKey& 
                [](const Interface::PolicyRule::DiscardRoute&) -> std::optional<Action> {
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Discard{}));
                },
-               [](const Interface::PolicyRule::VpnSplitRoute&) -> std::optional<Action> {
+               [](const Interface::PolicyRule::SplitRoute&) -> std::optional<Action> {
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
                },
                [](const Interface::PolicyRule::DnsForwardRoute& route) -> std::optional<Action> {
