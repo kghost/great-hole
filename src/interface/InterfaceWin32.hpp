@@ -60,8 +60,20 @@ using ProcessSequence = uint64_t;
 struct ProcessPolicy {
   enum class PolicyScope : std::uint8_t { SingleProcess, ProcessSubtree };
 
+  struct Dns {
+    std::vector<Ip4Address> Ip4DnsServers;
+    std::vector<Ip6Address> Ip6DnsServers;
+    VpnEndpoint Endpoint;
+  };
+
   RoutingAction Action;
   PolicyScope Scope = PolicyScope::SingleProcess;
+  std::optional<Dns> DnsPolicy;
+};
+
+struct WinDivertDnsConfiguration {
+  DnsForwarderConfiguration ForwarderConfig;
+  RoutingAction DohAction = ByPassRoute{};
 };
 
 struct FlowInfo {
@@ -123,7 +135,7 @@ public:
   auto operator=(PlatformInterfaceWin32&&) -> PlatformInterfaceWin32& = delete;
 
   virtual auto StartVpnWinDivert(std::span<IpAddress> addresses, std::span<uint8_t> encryptionKey,
-                                 const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks)
+                                 const WinDivertDnsConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks)
       -> std::error_code = 0;
   virtual auto GetDnsForwarderConfiguration() -> DnsForwarderConfiguration = 0;
 

@@ -134,7 +134,6 @@ struct DnsForwarderConfiguration {
   std::unordered_map<std::string, DnsUpstreamConfiguration> Upstreams;
   std::optional<std::string> DefaultRoute;
   std::unordered_map<std::string, std::string> Routes;
-  RoutingAction DohAction = ByPassRoute{};
 };
 
 class DnsForwarderCallbacks {

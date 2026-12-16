@@ -4,6 +4,7 @@
 #include <optional>
 
 #include "ConnectionTracker.hpp"
+#include "InterfaceCommonTypes.hpp"
 #include "RoutingMode.hpp"
 #include "SplitRule.hpp"
 
@@ -11,7 +12,7 @@ namespace gh {
 
 class RoutingModeTun : public RoutingMode {
 public:
-  explicit RoutingModeTun(VpnPolicyResolverCallback& policyResolver, std::weak_ptr<SplitRule> vpnSplitRule);
+  explicit RoutingModeTun(std::weak_ptr<SplitRule> vpnSplitRule);
   ~RoutingModeTun() override = default;
 
   RoutingModeTun(const RoutingModeTun&) = delete;
@@ -25,8 +26,10 @@ public:
                    const std::weak_ptr<VpnClientSession>& session)
       -> std::optional<ConnectionTracker::Selector::Action> override;
 
+protected:
+  [[nodiscard]] virtual auto ResolvePolicy(const ConnectionTracker::ConnectionKey& key) -> Interface::RoutingAction = 0;
+
 private:
-  VpnPolicyResolverCallback& _PolicyResolver;
   std::weak_ptr<SplitRule> _VpnSplitRule;
 };
 

@@ -31,57 +31,6 @@
 
 namespace gh::Interface {
 
-namespace {
-
-auto ToInterfaceAddress(const boost::asio::ip::address& addr) -> IpAddress {
-  if (addr.is_v4()) {
-    return Ip4Address{.Bytes = addr.to_v4().to_bytes()};
-  }
-  return Ip6Address{.Bytes = addr.to_v6().to_bytes()};
-}
-
-class PolicyResolverAdapter : public VpnPolicyResolverCallback {
-public:
-  void SetResolver(std::optional<std::reference_wrapper<FlowPolicyResolver>> resolver) { _Resolver = resolver; }
-
-  auto ResolvePolicy(const ConnectionTracker::ConnectionKey& key) -> RoutingAction override {
-    if (!_Resolver.has_value()) {
-      return DiscardRoute{};
-    }
-    auto& resolver = _Resolver->get();
-    return std::visit(Overload{[&resolver](const ConnectionTracker::Ip4TcpKey& k) -> RoutingAction {
-                                 return resolver.ResolveFlow(6, ToInterfaceAddress(k.LocalAddress), k.LocalPort,
-                                                             ToInterfaceAddress(k.RemoteAddress), k.RemotePort);
-                               },
-                               [&resolver](const ConnectionTracker::Ip6TcpKey& k) -> RoutingAction {
-                                 return resolver.ResolveFlow(6, ToInterfaceAddress(k.LocalAddress), k.LocalPort,
-                                                             ToInterfaceAddress(k.RemoteAddress), k.RemotePort);
-                               },
-                               [&resolver](const ConnectionTracker::Ip4UdpKey& k) -> RoutingAction {
-                                 return resolver.ResolveFlow(17, ToInterfaceAddress(k.LocalAddress), k.LocalPort,
-                                                             ToInterfaceAddress(k.RemoteAddress), k.RemotePort);
-                               },
-                               [&resolver](const ConnectionTracker::Ip6UdpKey& k) -> RoutingAction {
-                                 return resolver.ResolveFlow(17, ToInterfaceAddress(k.LocalAddress), k.LocalPort,
-                                                             ToInterfaceAddress(k.RemoteAddress), k.RemotePort);
-                               },
-                               [&resolver](const ConnectionTracker::IcmpKey& k) -> RoutingAction {
-                                 return resolver.ResolveFlow(1, ToInterfaceAddress(k.LocalAddress), k.Id,
-                                                             ToInterfaceAddress(k.RemoteAddress), 0);
-                               },
-                               [&resolver](const ConnectionTracker::Icmp6Key& k) -> RoutingAction {
-                                 return resolver.ResolveFlow(58, ToInterfaceAddress(k.LocalAddress), k.Id,
-                                                             ToInterfaceAddress(k.RemoteAddress), 0);
-                               }},
-                      key);
-  }
-
-private:
-  std::optional<std::reference_wrapper<FlowPolicyResolver>> _Resolver;
-};
-
-} // namespace
-
 class PlatformImpl : public PlatformInterface {
 public:
   explicit PlatformImpl();
@@ -113,7 +62,7 @@ public:
 
 private:
   struct PlatformContext {
-    PolicyResolverAdapter PolicyResolver;
+    std::optional<std::reference_wrapper<FlowPolicyResolver>> PolicyResolver;
     std::unique_ptr<gh::VpnClient> Client;
     gh::base::LogConfiguration LogConfig;
     bool Running = true;
@@ -353,7 +302,7 @@ void PlatformImpl::SetFlowPolicyResolver(FlowPolicyResolver& resolver) {
   std::promise<void> promise;
   auto future = promise.get_future();
   _TaskQueue.Push([&promise, &resolver](auto& context) -> Omni::Fiber::Coroutine<void> {
-    context.PolicyResolver.SetResolver(std::ref(resolver));
+    context.PolicyResolver = std::ref(resolver);
     promise.set_value();
     co_return;
   });

@@ -48,6 +48,14 @@ auto InterfaceMonitor::GetAddressInfo(const Address& address) const -> std::opti
   return std::nullopt;
 }
 
+auto InterfaceMonitor::IsSystemDnsServer(const boost::asio::ip::address_v4& address) const -> bool {
+  return _SystemDnsServers4.contains(address);
+}
+
+auto InterfaceMonitor::IsSystemDnsServer(const boost::asio::ip::address_v6& address) const -> bool {
+  return _SystemDnsServers6.contains(address);
+}
+
 auto InterfaceMonitor::GetInterfaces(bool refresh)
     -> const std::map<Interface::InterfaceLuid, Interface::InterfaceInfo>& {
   if (refresh) {
@@ -80,7 +88,11 @@ auto InterfaceMonitor::DoWork() -> Omni::Fiber::Coroutine<void> {
       while (!_TaskQueue.IsEmpty()) {
         auto event = _TaskQueue.PopFront();
         std::visit(Overload{
-                       [this](AddressChangeEvent& ev) -> void { HandleAddressChangeEvent(ev); },
+                       [this](AddressChangeEvent& ev) -> void {
+                         if (HandleAddressChangeEvent(ev)) {
+                           RefreshDnsServers();
+                         }
+                       },
                        [this](InterfaceChangeEvent& ev) -> void { HandleInterfaceChangeEvent(ev); },
                    },
                    event);
@@ -384,6 +396,7 @@ void InterfaceMonitor::HandleInterfaceChangeEvent(InterfaceChangeEvent& event) {
             << ", IPv4) updated: MTU=" << newIpInfo.NlMtu << ", Metric=" << newIpInfo.Metric
             << ", Connected=" << (newIpInfo.Connected ? "Yes" : "No")
             << ", Forwarding=" << (newIpInfo.ForwardingEnabled ? "Yes" : "No");
+        RefreshDnsServers();
       }
     } else if (event.Row.Family == AF_INET6) {
       Interface::IpInterfaceCommon newIpInfo{
@@ -411,6 +424,7 @@ void InterfaceMonitor::HandleInterfaceChangeEvent(InterfaceChangeEvent& event) {
             << ", IPv6) updated: MTU=" << newIpInfo.NlMtu << ", Metric=" << newIpInfo.Metric
             << ", Connected=" << (newIpInfo.Connected ? "Yes" : "No")
             << ", Forwarding=" << (newIpInfo.ForwardingEnabled ? "Yes" : "No");
+        RefreshDnsServers();
       }
     }
     return;
@@ -441,6 +455,7 @@ void InterfaceMonitor::HandleInterfaceChangeEvent(InterfaceChangeEvent& event) {
           << "Interface LUID " << luid.Value << " (index " << event.Row.InterfaceIndex << ", "
           << (event.Row.Family == AF_INET ? "IPv4" : "IPv6") << ") address family removed";
     }
+    RefreshDnsServers();
     return;
   }
   default:
@@ -450,6 +465,8 @@ void InterfaceMonitor::HandleInterfaceChangeEvent(InterfaceChangeEvent& event) {
 
 auto InterfaceMonitor::QueryAddresses() -> std::map<Address, IpAddressInfo> {
   std::map<Address, IpAddressInfo> result;
+  _SystemDnsServers4.clear();
+  _SystemDnsServers6.clear();
 
   for (auto& [key, info] : _Interfaces) {
     if (info.V4Info.has_value()) {
@@ -548,12 +565,102 @@ auto InterfaceMonitor::QueryAddresses() -> std::map<Address, IpAddressInfo> {
       NET_IFINDEX ifIndex = std::holds_alternative<boost::asio::ip::address_v6>(address) ? v6IfIndex : v4IfIndex;
 
       AddDnsServerToInterface(_Interfaces, address, luid.Value, ifIndex);
+      if (pCurr->OperStatus == IfOperStatusUp) {
+        std::visit(Overload{
+                       [this](const boost::asio::ip::address_v4& addr4) -> void {
+                         if (!addr4.is_loopback() && !addr4.is_unspecified()) {
+                           _SystemDnsServers4.insert(addr4);
+                         }
+                       },
+                       [this](const boost::asio::ip::address_v6& addr6) -> void {
+                         if (!addr6.is_loopback() && !addr6.is_unspecified()) {
+                           _SystemDnsServers6.insert(addr6);
+                         }
+                       },
+                   },
+                   address);
+      }
       BOOST_LOG_SEV(_Logger, boost::log::trivial::info)
           << "DNS server " << FormatAddress(address) << " discovered on interface, " << ifIndex;
     }
   }
 
   return result;
+}
+
+void InterfaceMonitor::RefreshDnsServers() {
+  _SystemDnsServers4.clear();
+  _SystemDnsServers6.clear();
+
+  for (auto& [key, info] : _Interfaces) {
+    if (info.V4Info.has_value()) {
+      info.V4Info->DnsServers.Servers.clear();
+    }
+    if (info.V6Info.has_value()) {
+      info.V6Info->DnsServers.Servers.clear();
+    }
+  }
+
+  ULONG flags = GAA_FLAG_SKIP_UNICAST | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+                GAA_FLAG_SKIP_FRIENDLY_NAME | GAA_FLAG_INCLUDE_ALL_INTERFACES;
+  ULONG family = AF_UNSPEC;
+  ULONG outBufLen = 15360; // NOLINT(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
+  std::vector<BYTE> buffer(outBufLen);
+
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  auto* pAddresses = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buffer.data());
+  ULONG dwRetVal = GetAdaptersAddresses(family, flags, nullptr, pAddresses, &outBufLen);
+  if (dwRetVal == ERROR_BUFFER_OVERFLOW) {
+    buffer.resize(outBufLen);
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    pAddresses = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buffer.data());
+    dwRetVal = GetAdaptersAddresses(family, flags, nullptr, pAddresses, &outBufLen);
+  }
+  if (dwRetVal != NO_ERROR) {
+    return;
+  }
+
+  for (const auto* pCurr = pAddresses; pCurr != nullptr; pCurr = pCurr->Next) {
+    NET_LUID luid = pCurr->Luid;
+    if (luid.Value == 0) {
+      ConvertInterfaceIndexToLuid(pCurr->IfIndex, &luid);
+    }
+
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-union-access)
+    NET_IFINDEX v4IfIndex = pCurr->IfIndex;
+    NET_IFINDEX v6IfIndex = (pCurr->Ipv6IfIndex != 0) ? pCurr->Ipv6IfIndex : pCurr->IfIndex;
+    // NOLINTEND(cppcoreguidelines-pro-type-union-access)
+
+    for (const auto* pDns = pCurr->FirstDnsServerAddress; pDns != nullptr; pDns = pDns->Next) {
+      if (pDns->Address.lpSockaddr == nullptr) {
+        continue;
+      }
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+      auto addressOpt = ConvertSockaddrInet(*reinterpret_cast<const SOCKADDR_INET*>(pDns->Address.lpSockaddr));
+      if (!addressOpt.has_value()) {
+        continue;
+      }
+      const auto& address = addressOpt.value();
+      NET_IFINDEX ifIndex = std::holds_alternative<boost::asio::ip::address_v6>(address) ? v6IfIndex : v4IfIndex;
+
+      AddDnsServerToInterface(_Interfaces, address, luid.Value, ifIndex);
+      if (pCurr->OperStatus == IfOperStatusUp) {
+        std::visit(Overload{
+                       [this](const boost::asio::ip::address_v4& addr4) -> void {
+                         if (!addr4.is_loopback() && !addr4.is_unspecified()) {
+                           _SystemDnsServers4.insert(addr4);
+                         }
+                       },
+                       [this](const boost::asio::ip::address_v6& addr6) -> void {
+                         if (!addr6.is_loopback() && !addr6.is_unspecified()) {
+                           _SystemDnsServers6.insert(addr6);
+                         }
+                       },
+                   },
+                   address);
+      }
+    }
+  }
 }
 
 auto InterfaceMonitor::QueryIpInterfaces() -> std::map<Interface::InterfaceLuid, Interface::InterfaceInfo> {

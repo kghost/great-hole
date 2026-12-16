@@ -52,7 +52,7 @@ TEST_F(TestPolicySelector, OutOfOrder_F_Pr_P) {
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(key).value(), node.ProcessId);
 
     // 3. Packet arrives
-    auto resolved = selector.ResolvePolicy(key);
+    auto resolved = selector.ResolveProcessPolicy(key).Action;
 
     // Verification
     EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(resolved));
@@ -94,7 +94,7 @@ TEST_F(TestPolicySelector, UnmatchedProcessDefaultsToBypass) {
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(key).value(), node.ProcessId);
 
     // 3. Packet arrives -> falls back to ByPassRoute
-    auto resolved = selector.ResolvePolicy(key);
+    auto resolved = selector.ResolveProcessPolicy(key).Action;
 
     // Verification
     EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolved));
@@ -125,7 +125,7 @@ TEST_F(TestPolicySelector, UnmappedFlowDefaultsToBypass) {
 
   bool testDone = false;
   manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
-    auto resolved = selector.ResolvePolicy(key);
+    auto resolved = selector.ResolveProcessPolicy(key).Action;
     EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolved));
 
     testDone = true;
@@ -199,14 +199,14 @@ TEST_F(TestPolicySelector, SplitRouteResolvesTunnelAndDnsCallbacksAndFallsBackTo
     ConnectionTracker::Ip4UdpKey tunnelKey{
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 40000, .RemotePort = 8443};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(tunnelKey).value(), node.ProcessId);
-    auto resolvedTunnel = selector.ResolvePolicy(tunnelKey);
+    auto resolvedTunnel = selector.ResolveProcessPolicy(tunnelKey).Action;
     EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolvedTunnel));
 
     // 2. DNS upstream port 50001 -> EndpointRoute
     ConnectionTracker::Ip4UdpKey dnsKey1{
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 50001, .RemotePort = 53};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dnsKey1).value(), node.ProcessId);
-    auto resolvedDns1 = selector.ResolvePolicy(dnsKey1);
+    auto resolvedDns1 = selector.ResolveProcessPolicy(dnsKey1).Action;
     EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(resolvedDns1));
     if (std::holds_alternative<Interface::EndpointRoute>(resolvedDns1)) {
       EXPECT_EQ(std::get<Interface::EndpointRoute>(resolvedDns1).Endpoint.lock(), session);
@@ -216,7 +216,7 @@ TEST_F(TestPolicySelector, SplitRouteResolvesTunnelAndDnsCallbacksAndFallsBackTo
     ConnectionTracker::Ip4UdpKey dnsKey2{
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 50002, .RemotePort = 53};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dnsKey2).value(), node.ProcessId);
-    auto resolvedDns2 = selector.ResolvePolicy(dnsKey2);
+    auto resolvedDns2 = selector.ResolveProcessPolicy(dnsKey2).Action;
     EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(resolvedDns2));
 
     // 4. Unmatched UDP port -> fallback ByPassRoute
@@ -224,19 +224,19 @@ TEST_F(TestPolicySelector, SplitRouteResolvesTunnelAndDnsCallbacksAndFallsBackTo
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 60000, .RemotePort = 123};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(otherUdpKey).value(),
                                                          node.ProcessId);
-    auto resolvedOtherUdp = selector.ResolvePolicy(otherUdpKey);
+    auto resolvedOtherUdp = selector.ResolveProcessPolicy(otherUdpKey).Action;
     EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolvedOtherUdp));
 
     // 5. TCP connection on same port 50001 -> fallback ByPassRoute (since only UDP ports match)
     ConnectionTracker::Ip4TcpKey tcpKey{
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 50001, .RemotePort = 443};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(tcpKey).value(), node.ProcessId);
-    auto resolvedTcp = selector.ResolvePolicy(tcpKey);
+    auto resolvedTcp = selector.ResolveProcessPolicy(tcpKey).Action;
     EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolvedTcp));
 
     // 6. After removing dnsEndpointCallback, port 50001 falls back to ByPassRoute
     splitRule->RemoveCallback(dnsEndpointCallback);
-    auto resolvedAfterRemove = selector.ResolvePolicy(dnsKey1);
+    auto resolvedAfterRemove = selector.ResolveProcessPolicy(dnsKey1).Action;
     EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolvedAfterRemove));
 
     testDone = true;
@@ -312,7 +312,7 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
     ConnectionTracker::Ip4UdpKey dnsKey{
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 51000, .RemotePort = 53};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dnsKey).value(), node.ProcessId);
-    auto resolvedDns = selector.ResolvePolicy(dnsKey);
+    auto resolvedDns = selector.ResolveProcessPolicy(dnsKey).Action;
     EXPECT_TRUE(std::holds_alternative<Interface::DnsForwardRoute>(resolvedDns));
     if (std::holds_alternative<Interface::DnsForwardRoute>(resolvedDns)) {
       EXPECT_EQ(std::get<Interface::DnsForwardRoute>(resolvedDns).Listener.lock(), dnsListener);
@@ -323,7 +323,7 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 51001, .RemotePort = 443};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dohTcpKey).value(),
                                                          node.ProcessId);
-    auto resolvedDohTcp = selector.ResolvePolicy(dohTcpKey);
+    auto resolvedDohTcp = selector.ResolveProcessPolicy(dohTcpKey).Action;
     EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(resolvedDohTcp));
     if (std::holds_alternative<Interface::EndpointRoute>(resolvedDohTcp)) {
       EXPECT_EQ(std::get<Interface::EndpointRoute>(resolvedDohTcp).Endpoint.lock(), session);
@@ -334,15 +334,69 @@ TEST_F(TestPolicySelector, DnsCacheSplitRuleResolvesUdp53AndDohActions) {
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 51002, .RemotePort = 443};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(dohUdpKey).value(),
                                                          node.ProcessId);
-    auto resolvedDohUdp = selector.ResolvePolicy(dohUdpKey);
+    auto resolvedDohUdp = selector.ResolveProcessPolicy(dohUdpKey).Action;
     EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(resolvedDohUdp));
 
     // 4. Other port -> ByPassRoute
     ConnectionTracker::Ip4UdpKey otherKey{
         .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 51003, .RemotePort = 123};
     co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(otherKey).value(), node.ProcessId);
-    auto resolvedOther = selector.ResolvePolicy(otherKey);
+    auto resolvedOther = selector.ResolveProcessPolicy(otherKey).Action;
     EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(resolvedOther));
+
+    testDone = true;
+    co_return;
+  });
+
+  ioContext.restart();
+  ioContext.run();
+  EXPECT_TRUE(testDone);
+}
+
+TEST_F(TestPolicySelector, ResolveProcessPolicyPreservesAndInheritsDnsPolicy) {
+  boost::asio::io_context ioContext;
+  Omni::Fiber::AsioExecutor executor(ioContext.get_executor());
+  Omni::Fiber::Manager manager(executor);
+
+  PolicyRegistry reg;
+  boost::asio::any_io_executor asioExecutor = ioContext.get_executor();
+  PolicySelector selector(asioExecutor, reg, std::weak_ptr<SplitRule>{});
+
+  auto session = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "dns-policy-endpoint");
+  auto dnsSession = std::make_shared<VpnClientSession>(UdpDynMux::PskType{}, "dns-only-endpoint");
+  Interface::ProcessPolicy parentRule{
+      .Action = Interface::EndpointRoute{session},
+      .Scope = Interface::ProcessPolicy::PolicyScope::ProcessSubtree,
+      .DnsPolicy = Interface::ProcessPolicy::Dns{
+          .Ip4DnsServers = {Interface::Ip4Address{.Bytes = {1, 1, 1, 1}}},
+          .Ip6DnsServers = {Interface::Ip6Address{.Bytes = {0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+                                                            0x11, 0x11}}},
+          .Endpoint = dnsSession,
+      },
+  };
+  reg.AddPathRule("C:\\App\\browser.exe", parentRule);
+
+  const auto localIp = boost::asio::ip::make_address("192.168.1.10").to_v4();
+  const auto remoteIp = boost::asio::ip::make_address("192.168.1.1").to_v4();
+  ConnectionTracker::Ip4UdpKey key{
+      .LocalAddress = localIp, .RemoteAddress = remoteIp, .LocalPort = 52000, .RemotePort = 53};
+
+  bool testDone = false;
+  manager.SpawnRoot("root", [&]() -> Omni::Fiber::Coroutine<void> {
+    const auto& parentNode = selector.GetProcessTreeTracker().AddProcess(4001, 0, 6001, "C:\\App\\browser.exe");
+    const auto& childNode =
+        selector.GetProcessTreeTracker().AddProcess(4002, parentNode.ProcessSequence, 6002, "C:\\App\\helper.exe");
+    co_await selector.GetFlowTracker().OnFlowEstablished(FlowTracker::ToFlowExactKey(key).value(), childNode.ProcessId);
+
+    auto resolved = selector.ResolveProcessPolicy(key);
+    EXPECT_TRUE(std::holds_alternative<Interface::EndpointRoute>(resolved.Action));
+    EXPECT_TRUE(resolved.DnsPolicy.has_value());
+    if (resolved.DnsPolicy.has_value()) {
+      EXPECT_EQ(resolved.DnsPolicy->Ip4DnsServers.size(), 1U);
+      EXPECT_EQ(resolved.DnsPolicy->Ip4DnsServers[0], (Interface::Ip4Address{.Bytes = {1, 1, 1, 1}}));
+      EXPECT_EQ(resolved.DnsPolicy->Ip6DnsServers.size(), 1U);
+      EXPECT_EQ(resolved.DnsPolicy->Endpoint.lock(), dnsSession);
+    }
 
     testDone = true;
     co_return;

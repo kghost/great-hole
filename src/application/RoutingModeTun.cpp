@@ -10,13 +10,15 @@
 
 namespace gh {
 
-RoutingModeTun::RoutingModeTun(VpnPolicyResolverCallback& policyResolver, std::weak_ptr<SplitRule> vpnSplitRule)
-    : _PolicyResolver(policyResolver), _VpnSplitRule(std::move(vpnSplitRule)) {}
+RoutingModeTun::RoutingModeTun(std::weak_ptr<SplitRule> vpnSplitRule) : _VpnSplitRule(std::move(vpnSplitRule)) {}
 
 auto RoutingModeTun::SelectOutput(const ConnectionTracker::ConnectionKey& key)
     -> std::optional<ConnectionTracker::Selector::Action> {
   using Action = ConnectionTracker::Selector::Action;
-  auto action = ResolvePolicyAction(_PolicyResolver, key);
+  auto action = ResolvePolicy(key);
+  if (const auto* splitRoute = std::get_if<Interface::SplitRoute>(&action)) {
+    action = SplitRule::ResolveRoute(*splitRoute, key);
+  }
   return std::visit(
       Overload{[](const Interface::ByPassRoute&) -> std::optional<Action> {
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));

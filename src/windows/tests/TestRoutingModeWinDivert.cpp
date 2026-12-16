@@ -2,6 +2,8 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -14,23 +16,46 @@
 #include "DnsPacketEndpoint.hpp"
 #include "EndpointUdpDynMux.hpp"
 #include "InterfaceCommonTypes.hpp"
+#include "InterfaceWin32.hpp"
+#include "PolicySelector.hpp"
 #include "RoutingModeWinDivert.hpp"
+#include "SplitRule.hpp"
 #include "UdpPacketCodec.hpp"
 #include "VpnClient.hpp"
-#include "SplitRule.hpp"
+#include "WinDivertDnsBridge.hpp"
 #include "WindowsLocalAddressMonitor.hpp"
+#include "WindowsSystemDnsMonitor.hpp"
 
 using namespace gh;
 
 namespace {
 
-class StubPolicyResolver : public VpnPolicyResolverCallback {
+class StubPolicyResolver : public policy::WindowsPolicyResolverCallback {
 public:
-  Interface::RoutingAction NextAction = Interface::ByPassRoute{};
+  Interface::ProcessPolicy NextPolicy{.Action = Interface::ByPassRoute{}};
 
-  auto ResolvePolicy(const ConnectionTracker::ConnectionKey& /*key*/) -> Interface::RoutingAction override {
-    return NextAction;
+  auto ResolveProcessPolicy(const ConnectionTracker::ConnectionKey& /*key*/) -> Interface::ProcessPolicy override {
+    return NextPolicy;
   }
+};
+
+class StubSystemDnsMonitor : public WindowsSystemDnsMonitor {
+public:
+  std::set<boost::asio::ip::address_v4> Servers4;
+  std::set<boost::asio::ip::address_v6> Servers6;
+
+  [[nodiscard]] auto IsSystemDnsServer(const boost::asio::ip::address_v4& address) const -> bool override {
+    return Servers4.contains(address);
+  }
+  [[nodiscard]] auto IsSystemDnsServer(const boost::asio::ip::address_v6& address) const -> bool override {
+    return Servers6.contains(address);
+  }
+};
+
+class DummyDnsCallbacks : public Interface::DnsForwarderCallbacks {
+public:
+  void OnDnsQueryResult(const std::string& /*upstream*/, const std::string& /*domain*/,
+                        DnsQueryResult /*results*/) override {}
 };
 
 auto MakeTestSession() -> std::shared_ptr<VpnClientSession> {
@@ -72,7 +97,7 @@ TEST(RoutingModeWinDivertTest, WinDivertModeSnatAndInputDrop) {
   StubAddressMonitor addrMonitor;
   auto splitRule = std::make_shared<SplitRule>();
   auto session = MakeTestSession();
-  resolver.NextAction = Interface::EndpointRoute{.Endpoint = session};
+  resolver.NextPolicy = Interface::ProcessPolicy{.Action = Interface::EndpointRoute{.Endpoint = session}};
 
   // Without tunnel IPs -> Discard
   RoutingModeWinDivert emptyMode(resolver, splitRule, addrMonitor, {});
@@ -132,7 +157,7 @@ TEST(RoutingModeWinDivertTest, WinDivertModeDnsForwardRouteAndLocalSubnet) {
 
   RoutingModeWinDivert mode(resolver, splitRule, addrMonitor, {});
   mode.AttachConnectionTracker(tracker);
-  resolver.NextAction = Interface::DnsForwardRoute{.Listener = dnsListener};
+  resolver.NextPolicy = Interface::ProcessPolicy{.Action = Interface::DnsForwardRoute{.Listener = dnsListener}};
 
   // 1. LAN subnet IPv4 UDP:53 -> Result::Normal with Mark::DnsForward (no SNAT)
   const auto lanSrc4 = boost::asio::ip::make_address_v4("192.168.1.10");
@@ -185,7 +210,7 @@ TEST(RoutingModeWinDivertTest, WinDivertModeUnsupportedPacketBypass) {
   };
   RoutingModeWinDivert mode(resolver, splitRule, addrMonitor, addrs);
   mode.AttachConnectionTracker(tracker);
-  resolver.NextAction = Interface::EndpointRoute{.Endpoint = session};
+  resolver.NextPolicy = Interface::ProcessPolicy{.Action = Interface::EndpointRoute{.Endpoint = session}};
 
   // Unicast ICMPv6 Neighbor Solicitation (Type 135) to link-local gateway fe80::1 -> Result::Bypass (no mark)
   Packet ndpPacket(64);
@@ -204,4 +229,79 @@ TEST(RoutingModeWinDivertTest, WinDivertModeUnsupportedPacketBypass) {
   buf[41] = 0;   // Code 0
   EXPECT_EQ(mode.WinDivertRouteOutbound(ndpPacket), WinDivertRouteCallback::Result::Bypass);
   EXPECT_FALSE(ndpPacket.HasMark());
+}
+
+TEST(RoutingModeWinDivertTest, WinDivertModeProcessDnsFullNatAndFallback) {
+  boost::asio::io_context io;
+  ConnectionTracker tracker(io.get_executor());
+  StubPolicyResolver resolver;
+  StubAddressMonitor addrMonitor;
+  StubSystemDnsMonitor dnsMonitor;
+  const auto sysDns4 = boost::asio::ip::make_address_v4("192.168.1.1");
+  const auto sysDns6 = boost::asio::ip::make_address_v6("fd00::1");
+  dnsMonitor.Servers4.insert(sysDns4);
+  dnsMonitor.Servers6.insert(sysDns6);
+
+  DummyDnsCallbacks dnsCallbacks;
+  auto splitRule = std::make_shared<SplitRule>("Vpn");
+  auto dnsBridge = std::make_shared<windows::dns::WinDivertDnsBridge>(
+      io.get_executor(), dnsMonitor, splitRule, std::weak_ptr<SplitRule>{}, Interface::WinDivertDnsConfiguration{},
+      dnsCallbacks);
+
+  auto dataSession = MakeTestSession();
+  auto dnsSession = MakeTestSession();
+  std::array<Interface::IpAddress, 2> addrs = {
+      Interface::Ip4Address{{10, 0, 0, 2}},
+      Interface::Ip6Address{{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2}},
+  };
+  RoutingModeWinDivert mode(resolver, splitRule, addrMonitor, addrs, dnsBridge);
+  mode.AttachConnectionTracker(tracker);
+
+  resolver.NextPolicy = Interface::ProcessPolicy{
+      .Action = Interface::EndpointRoute{.Endpoint = dataSession},
+      .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess,
+      .DnsPolicy = Interface::ProcessPolicy::Dns{
+          .Ip4DnsServers = {Interface::Ip4Address{{1, 1, 1, 1}}},
+          .Ip6DnsServers = {},
+          .Endpoint = dnsSession,
+      },
+  };
+
+  // System IPv4 DNS :53 -> FullNat4 to 1.1.1.1 via dnsSession
+  auto sysDns4Key = ConnectionTracker::Ip4UdpKey{
+      .LocalAddress = boost::asio::ip::make_address_v4("192.168.1.10"),
+      .RemoteAddress = sysDns4,
+      .LocalPort = 52000,
+      .RemotePort = 53,
+  };
+  auto fullNatAct = mode.SelectOutput(sysDns4Key);
+  ASSERT_TRUE(fullNatAct.has_value());
+  ASSERT_TRUE(std::holds_alternative<ConnectionTracker::Selector::Action::FullNat4>(fullNatAct->Nat));
+  EXPECT_EQ(std::get<ConnectionTracker::Selector::Action::FullNat4>(fullNatAct->Nat).RemoteAddress,
+            boost::asio::ip::make_address_v4("1.1.1.1"));
+  auto fullNatMark = std::dynamic_pointer_cast<VpnClient::Mark>(fullNatAct->Mark);
+  ASSERT_NE(fullNatMark, nullptr);
+  ASSERT_TRUE(std::holds_alternative<VpnClient::Mark::RouteVia>(fullNatMark->GetValue()));
+  EXPECT_EQ(std::get<VpnClient::Mark::RouteVia>(fullNatMark->GetValue()).Endpoint.lock(), dnsSession);
+
+  // Non-system IPv4 DNS (8.8.8.8:53) -> falls through to normal Snat4 via dataSession
+  auto nonSysAct = mode.SelectOutput(MakeIp4UdpKey());
+  ASSERT_TRUE(nonSysAct.has_value());
+  EXPECT_TRUE(std::holds_alternative<ConnectionTracker::Selector::Action::Snat4>(nonSysAct->Nat));
+  auto nonSysMark = std::dynamic_pointer_cast<VpnClient::Mark>(nonSysAct->Mark);
+  ASSERT_NE(nonSysMark, nullptr);
+  EXPECT_EQ(std::get<VpnClient::Mark::RouteVia>(nonSysMark->GetValue()).Endpoint.lock(), dataSession);
+
+  // System IPv6 DNS :53 with IPv4-only DnsPolicy -> Discard for instant IPv4 fallback
+  auto sysDns6Key = ConnectionTracker::Ip6UdpKey{
+      .LocalAddress = boost::asio::ip::make_address_v6("fd00::10"),
+      .RemoteAddress = sysDns6,
+      .LocalPort = 52001,
+      .RemotePort = 53,
+  };
+  auto v6FallbackAct = mode.SelectOutput(sysDns6Key);
+  ASSERT_TRUE(v6FallbackAct.has_value());
+  auto v6FallbackMark = std::dynamic_pointer_cast<VpnClient::Mark>(v6FallbackAct->Mark);
+  ASSERT_NE(v6FallbackMark, nullptr);
+  EXPECT_TRUE(std::holds_alternative<VpnClient::Mark::Discard>(v6FallbackMark->GetValue()));
 }

@@ -17,7 +17,7 @@ Connections are categorized by keys derived from their protocol and address deta
 Each tracked connection is stored as a `ConnectionEntryPtr` (`std::shared_ptr<TrackedConnectionEntry>`), where `TrackedConnectionEntry` is a `std::variant` over:
 
 - **`ConnectionEntry<Key>`** (`IsNat = false`): Holds the original `Key` and `State` (`GetOriginalKey()` and `GetReverseKey()` both return `Key`).
-- **`ConnectionNatEntry<Key>`** (`IsNat = true`): Holds both the original outbound `Key` and the SNAT-translated `NatKey` (`GetOriginalKey()` returns `Key`; `GetReverseKey()` returns `NatKey`).
+- **`ConnectionNatEntry<Key>`** (`IsNat = true`): Holds both the original outbound `Key`, the NAT-translated `NatKey` (`GetOriginalKey()` returns `Key`; `GetReverseKey()` returns `NatKey`), and `IsFullNat` (`false` for SNAT-only, `true` for simultaneous SNAT + DNAT via `FullNat4` / `FullNat6`).
 
 Every active entry is dual-indexed across two `std::set` tables using transparent comparators:
 
@@ -63,10 +63,10 @@ When `LookupAndUpdate<Direction>(packet, selector)` is called:
 2. For normal packets (`PacketType::kRealPacket`):
    - If found in `ThisDirectionTable`, it checks `entry.State.IsExpired(now)` and `entry.State.ConnectionEntryMark->Validate()`.
    - **Expired or invalid entries** are immediately erased from both `_OutputTable` and `_InputTable`, and the packet falls through to be re-evaluated as a new connection.
-   - **Active valid entries** refresh `LastActive = now`, update protocol state (`UpdateEntryState<Direction>`), apply SNAT if `entry.IsNat` (`Key -> NatKey` on output, `NatKey -> Key` on input via `ApplySnat`), and return `ConnectionEntryMark`.
+   - **Active valid entries** refresh `LastActive = now`, update protocol state (`UpdateEntryState<Direction>`), apply NAT if `entry.IsNat` (`Key -> NatKey` on output, `NatKey -> Key` on input via `ApplySnat` or `ApplyFullNat` when `entry.IsFullNat`), and return `ConnectionEntryMark`.
    - **Misses (or re-evaluated entries)** call `selector.Select(connKey)` to obtain `std::optional<Selector::Action>`:
      - If `std::nullopt` is returned, **no entry is inserted** into either table and `LookupAndUpdate` returns `std::unexpected(Error(AppMinorErrorCategory::kPacketDropped))`.
-     - Otherwise, `Action` provides `Mark` plus optional `Snat4`/`Snat6` (SNAT is only valid on `ConnectionDirectionOutput`). If SNAT is configured and `BuildNatKey` succeeds, a `ConnectionNatEntry` is created; otherwise a `ConnectionEntry` is created. The new entry is inserted into both tables, SNAT is applied if applicable, and `action.Mark` is returned.
+     - Otherwise, `Action` provides `Mark` plus optional `Snat4`/`Snat6` or `FullNat4`/`FullNat6` (NAT is only valid on `ConnectionDirectionOutput`). If NAT is configured and `BuildNatKey` succeeds, a `ConnectionNatEntry` is created (with `IsFullNat = true` for `FullNat4`/`FullNat6`); otherwise a `ConnectionEntry` is created. The new entry is inserted into both tables, NAT is applied if applicable, and `action.Mark` is returned.
 3. For embedded ICMP error payloads (`PacketType::kIcmpInnerPacket`), it looks up the inverted key in `ThisDirectionTable` and returns `ConnectionEntryMark` if `entry.State.Validate(now)` succeeds (otherwise `kUnsupportedPacket`).
 4. If key parsing fails (e.g. invalid packet), `LookupAndUpdate` returns `std::unexpected` containing the error code.
 
@@ -126,7 +126,7 @@ Rather than returning a variant (which requires runtime overhead and `std::visit
 - **`RoutingModeAndroid` (`src/android/RoutingModeAndroid.hpp/.cpp`)**:
   - Inherits `RoutingModeTun` and manages Android's `VpnService` TUN file descriptor via `SetTunFd(int)` / `DiscardPendingTunFd()` (closing unconsumed FDs automatically) and `CreateEndpoint(executor)` (`EndpointTun`).
 - **`RoutingModeWinDivert` (`src/windows/RoutingModeWinDivert.hpp/.cpp`)**:
-  - Lives in `src/windows/` alongside `PlatformImpl` (mirroring `RoutingModeAndroid` in `src/android/`) and owns the Windows WinDivert + SNAT context, `DnsCacheSplitRule`, and `DnsForwarder` lifecycle (see `src/windows/DESIGN.md`).
+  - Lives in `src/windows/` alongside `PlatformImpl` (mirroring `RoutingModeAndroid` in `src/android/`), owns the Windows WinDivert + SNAT/FullNAT context, and delegates `dnscache` `SplitRoute` / `DnsForwarder` lifecycle and per-process `ProcessPolicy::Dns` `FullNat` resolution to `WinDivertDnsBridge` (`src/windows/dns`, see `src/windows/DESIGN.md` and `src/windows/dns/DESIGN.md`).
 - **`RoutingModeForTests` (`src/application/tests/RoutingModeForTests.hpp`)**:
   - Injects mock `Endpoint`s (`PushEndpoint`), `UdpDynMux` instances (`PushUdpDynMux`), `Filter` lists (`SetFilters`), and custom `SelectOutput`/`SelectInput` callbacks so `TestVpnClient.cpp` exercises the full `VpnClient` without OS-level TUN or WinDivert dependencies.
 

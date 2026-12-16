@@ -26,6 +26,7 @@
 #include "Strings.hpp"
 #include "VpnClient.hpp"
 #include "WfpInspector.hpp"
+#include "WinDivertDnsBridge.hpp"
 #include "WinDivertDriver.hpp"
 #include "WindowsService.hpp"
 
@@ -54,7 +55,7 @@ public:
 
   // PlatformInterfaceWin32
   auto StartVpnWinDivert(std::span<IpAddress> addresses, std::span<uint8_t> encryptionKey,
-                         const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks)
+                         const WinDivertDnsConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks)
       -> std::error_code override;
   auto GetDnsForwarderConfiguration() -> DnsForwarderConfiguration override;
 
@@ -255,7 +256,7 @@ auto PlatformImpl::StopEngine() -> std::error_code {
 }
 
 auto PlatformImpl::StartVpnWinDivert(std::span<IpAddress> addresses, std::span<uint8_t> encryptionKey,
-                                     const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks)
+                                     const WinDivertDnsConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks)
     -> std::error_code {
   std::promise<ErrorCode> promise;
   auto future = promise.get_future();
@@ -270,14 +271,12 @@ auto PlatformImpl::StartVpnWinDivert(std::span<IpAddress> addresses, std::span<u
       promise.set_value(std::make_error_code(std::errc::already_connected));
       co_return;
     }
+    auto dnsBridge = std::make_shared<gh::windows::dns::WinDivertDnsBridge>(
+        _IoContext.get_executor(), *context.InterfaceMonitor, context.VpnSplitRule, context.DnsCacheSplitRule,
+        std::move(dnsConfig), dnsCallbacks);
     auto routingMode = std::make_unique<gh::RoutingModeWinDivert>(
         context.PolicyEngine->GetPolicySelector(), context.VpnSplitRule, *context.InterfaceMonitor, addresses,
-        gh::RoutingModeWinDivert::DnsForwarderOptions{
-            .Executor = _IoContext.get_executor(),
-            .Config = std::move(dnsConfig),
-            .Callbacks = dnsCallbacks,
-            .DnsCacheSplitRule = context.DnsCacheSplitRule,
-        });
+        std::move(dnsBridge));
     auto err = co_await context.Client->Start(std::move(routingMode), std::move(key), context.VpnSplitRule);
     promise.set_value(err);
     co_return;

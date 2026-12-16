@@ -1,6 +1,7 @@
 add_subdirectory(utils)
 add_subdirectory(flow)
 add_subdirectory(network)
+add_subdirectory(dns)
 add_subdirectory(policy)
 
 foreach(suffix "" "-asan")
@@ -27,6 +28,7 @@ foreach(suffix "" "-asan")
     great-hole-application${suffix}
     great-hole-windows-policy${suffix}
     great-hole-windows-network${suffix}
+    great-hole-windows-dns${suffix}
     great-hole-windows-utils${suffix}
   )
 

@@ -64,6 +64,7 @@ public:
                   std::optional<std::string> path) -> const ProcessNode&;
   void RemoveProcess(Interface::ProcessSequence process);
   void ClearAllMock();
+  auto GetPolicy(Interface::ProcessId process) -> std::optional<Interface::ProcessPolicy>;
   auto GetAction(Interface::ProcessId process) -> std::optional<Interface::RoutingAction>;
   [[nodiscard]] auto GetProcessTree() const -> std::vector<Interface::ProcessInfo>;
 

@@ -42,9 +42,8 @@ auto FromDnsEndpoint(const Interface::DnsEndpoint& dnsEndpoint) -> boost::asio::
 } // namespace
 
 DnsForwarder::DnsForwarder(boost::asio::any_io_executor executor, Interface::DnsForwarderConfiguration config,
-                           Interface::DnsForwarderCallbacks& callbacks, std::weak_ptr<SplitRule> vpnSplitRule,
-                           std::weak_ptr<SplitRule> dnsCacheSplitRule)
-    : _Executor(std::move(executor)), _VpnSplitRule(std::move(vpnSplitRule)), _DohAction(config.DohAction) {
+                           Interface::DnsForwarderCallbacks& callbacks, std::weak_ptr<SplitRule> vpnSplitRule)
+    : _Executor(std::move(executor)), _VpnSplitRule(std::move(vpnSplitRule)) {
   std::unordered_map<std::string, std::shared_ptr<DnsUpstream>> upstreamsByName;
   _Upstreams.reserve(config.Upstreams.size());
   for (const auto& [name, upstreamConfig] : config.Upstreams) {
@@ -87,8 +86,10 @@ DnsForwarder::DnsForwarder(boost::asio::any_io_executor executor, Interface::Dns
               auto localEndpoint = FromDnsEndpoint(udpConfig.LocalEndpoint);
               _Listeners.push_back(std::make_shared<DnsListener>(_Executor, localEndpoint, *_Router));
             },
-            [this, &dnsCacheSplitRule](const Interface::DnsEndpointListenerConfiguration& /*endpointConfig*/) -> void {
-              _Listeners.push_back(std::make_shared<DnsEndpointListener>(*_Router, dnsCacheSplitRule, _DohAction));
+            [this](const Interface::DnsEndpointListenerConfiguration& /*endpointConfig*/) -> void {
+              auto listener = std::make_shared<DnsEndpointListener>(*_Router);
+              _EndpointListener = listener;
+              _Listeners.push_back(std::move(listener));
             },
         },
         listenerConfig);
@@ -129,8 +130,6 @@ auto DnsForwarder::Resolve(const ConnectionTracker::ConnectionKey& key) const
 
 auto DnsForwarder::GetConfiguration() const -> Interface::DnsForwarderConfiguration {
   Interface::DnsForwarderConfiguration config;
-
-  config.DohAction = _DohAction;
 
   config.Listeners.reserve(_Listeners.size());
   for (const auto& listener : _Listeners) {
@@ -222,6 +221,7 @@ auto DnsForwarder::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
     co_await listener->StopListener();
   }
   _Listeners.clear();
+  _EndpointListener.reset();
 
   for (auto& upstream : _Upstreams) {
     co_await upstream->Stop();

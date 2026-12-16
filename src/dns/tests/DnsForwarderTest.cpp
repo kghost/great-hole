@@ -1227,7 +1227,7 @@ TEST(DnsForwarderIntegrationTest, PreservesRawWireBytesAndCompressionPointers) {
   EXPECT_TRUE(testPassed);
 }
 
-TEST(DnsForwarderTest, DnsEndpointListenerRoundTripAndDohPolicy) {
+TEST(DnsForwarderTest, DnsEndpointListenerRoundTrip) {
   boost::asio::io_context ioContext;
   Omni::Fiber::AsioExecutor executor(ioContext.get_executor());
   Omni::Fiber::Manager manager(executor);
@@ -1272,7 +1272,6 @@ TEST(DnsForwarderTest, DnsEndpointListenerRoundTripAndDohPolicy) {
         });
 
     auto vpnSplitRule = std::make_shared<SplitRule>();
-    auto dnsCacheSplitRule = std::make_shared<SplitRule>();
 
     Interface::DnsForwarderConfiguration initConfig{
         .Listeners = {Interface::DnsEndpointListenerConfiguration{}},
@@ -1281,52 +1280,29 @@ TEST(DnsForwarderTest, DnsEndpointListenerRoundTripAndDohPolicy) {
                 {"mock", {.ServerEndpoints = {ToDnsEndpoint(mockEp)}, .Action = Interface::ByPassRoute{}}},
             },
         .DefaultRoute = "mock",
-        .DohAction = Interface::DiscardRoute{},
     };
 
     TestDnsForwarderCallbacks callbacks;
-    auto forwarder = std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(initConfig), callbacks,
-                                                    vpnSplitRule, dnsCacheSplitRule);
+    auto forwarder =
+        std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(initConfig), callbacks, vpnSplitRule);
 
     auto errStart = co_await forwarder->Start();
     EXPECT_FALSE(errStart);
 
-    // 1. Verify GetConfiguration preserves DnsEndpointListenerConfiguration tag and DohAction
+    // 1. Verify GetConfiguration preserves DnsEndpointListenerConfiguration tag
     auto activeConfig = forwarder->GetConfiguration();
     EXPECT_EQ(activeConfig.Listeners.size(), 1u);
     if (!activeConfig.Listeners.empty()) {
       EXPECT_TRUE(std::holds_alternative<Interface::DnsEndpointListenerConfiguration>(activeConfig.Listeners[0]));
     }
-    EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(activeConfig.DohAction));
 
-    // 2. Verify dnsCacheSplitRule resolves UDP:53 -> DnsForwardRoute and DoH ports -> DohAction
+    // 2. Verify GetEndpointListener returns active DnsPacketEndpoint
     const auto localV4 = boost::asio::ip::make_address_v4("192.168.1.50");
     const auto remoteV4 = boost::asio::ip::make_address_v4("192.168.1.1");
     const auto localV6 = boost::asio::ip::make_address_v6("fe80::10");
     const auto remoteV6 = boost::asio::ip::make_address_v6("fe80::1");
 
-    ConnectionTracker::ConnectionKey v4DnsKey = ConnectionTracker::Ip4UdpKey{
-        .LocalAddress = localV4, .RemoteAddress = remoteV4, .LocalPort = 54000, .RemotePort = 53};
-    ConnectionTracker::ConnectionKey v6DnsKey = ConnectionTracker::Ip6UdpKey{
-        .LocalAddress = localV6, .RemoteAddress = remoteV6, .LocalPort = 54001, .RemotePort = 53};
-    ConnectionTracker::ConnectionKey dohTcpKey = ConnectionTracker::Ip4TcpKey{
-        .LocalAddress = localV4, .RemoteAddress = remoteV4, .LocalPort = 54002, .RemotePort = 443};
-    ConnectionTracker::ConnectionKey dohUdpKey = ConnectionTracker::Ip6UdpKey{
-        .LocalAddress = localV6, .RemoteAddress = remoteV6, .LocalPort = 54003, .RemotePort = 443};
-    ConnectionTracker::ConnectionKey dotTcpKey = ConnectionTracker::Ip4TcpKey{
-        .LocalAddress = localV4, .RemoteAddress = remoteV4, .LocalPort = 54004, .RemotePort = 853};
-    ConnectionTracker::ConnectionKey otherKey = ConnectionTracker::Ip4UdpKey{
-        .LocalAddress = localV4, .RemoteAddress = remoteV4, .LocalPort = 54005, .RemotePort = 123};
-
-    auto v4Action = dnsCacheSplitRule->Resolve(v4DnsKey);
-    EXPECT_TRUE(std::holds_alternative<Interface::DnsForwardRoute>(v4Action));
-    EXPECT_TRUE(std::holds_alternative<Interface::DnsForwardRoute>(dnsCacheSplitRule->Resolve(v6DnsKey)));
-    EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(dnsCacheSplitRule->Resolve(dohTcpKey)));
-    EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(dnsCacheSplitRule->Resolve(dohUdpKey)));
-    EXPECT_TRUE(std::holds_alternative<Interface::DiscardRoute>(dnsCacheSplitRule->Resolve(dotTcpKey)));
-    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(dnsCacheSplitRule->Resolve(otherKey)));
-
-    auto weakListener = std::get<Interface::DnsForwardRoute>(v4Action).Listener;
+    auto weakListener = forwarder->GetEndpointListener();
     auto listener = weakListener.lock();
     EXPECT_NE(listener, nullptr);
     if (!listener) {
@@ -1396,7 +1372,6 @@ TEST(DnsForwarderTest, DnsEndpointListenerRoundTripAndDohPolicy) {
     listener.reset();
     co_await forwarder->Stop();
     EXPECT_TRUE(weakListener.expired());
-    EXPECT_TRUE(std::holds_alternative<Interface::ByPassRoute>(dnsCacheSplitRule->Resolve(v4DnsKey)));
 
     mockSocket.close();
     co_await (co_await Omni::Fiber::GetCurrentOmniFiber()).Join(mockFiber);
@@ -1469,7 +1444,6 @@ TEST(DnsForwarderTest, DualStackUpstreamSupportsIpv6AndIpv4Servers) {
     });
 
     auto vpnSplitRule = std::make_shared<SplitRule>();
-    auto dnsCacheSplitRule = std::make_shared<SplitRule>();
 
     Interface::DnsForwarderConfiguration config{
         .Listeners = {Interface::DnsEndpointListenerConfiguration{}},
@@ -1485,8 +1459,8 @@ TEST(DnsForwarderTest, DualStackUpstreamSupportsIpv6AndIpv4Servers) {
     };
 
     TestDnsForwarderCallbacks callbacks;
-    auto forwarder = std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(config), callbacks,
-                                                    vpnSplitRule, dnsCacheSplitRule);
+    auto forwarder =
+        std::make_shared<DnsForwarder>(ioContext.get_executor(), std::move(config), callbacks, vpnSplitRule);
     EXPECT_FALSE(co_await forwarder->Start());
 
     // Verify GetConfiguration preserves original IPv6 and IPv4 server endpoints and shares single LocalPort per upstream
@@ -1510,14 +1484,7 @@ TEST(DnsForwarderTest, DualStackUpstreamSupportsIpv6AndIpv4Servers) {
 
     const auto localV4 = boost::asio::ip::make_address_v4("192.168.1.50");
     const auto remoteV4 = boost::asio::ip::make_address_v4("192.168.1.1");
-    ConnectionTracker::ConnectionKey dnsKey = ConnectionTracker::Ip4UdpKey{
-        .LocalAddress = localV4, .RemoteAddress = remoteV4, .LocalPort = 54100, .RemotePort = 53};
-    auto action = dnsCacheSplitRule->Resolve(dnsKey);
-    EXPECT_TRUE(std::holds_alternative<Interface::DnsForwardRoute>(action));
-    std::shared_ptr<DnsPacketEndpoint> listener;
-    if (std::holds_alternative<Interface::DnsForwardRoute>(action)) {
-      listener = std::get<Interface::DnsForwardRoute>(action).Listener.lock();
-    }
+    auto listener = forwarder->GetEndpointListener().lock();
     EXPECT_NE(listener, nullptr);
 
     if (listener != nullptr) {
@@ -1601,10 +1568,8 @@ TEST(DnsForwarderTest, DestroyUnstartedDnsEndpointListenerDoesNotAbort) {
       io.get_executor(), "default", std::vector<boost::asio::ip::udp::endpoint>{}, Interface::ByPassRoute{});
   TestDnsForwarderCallbacks callbacks;
   DnsRouter router(DnsRouter::Configuration{.DefaultRoute = defaultClient, .Routes = {}}, callbacks);
-  auto dnsCacheSplitRule = std::make_shared<SplitRule>();
-
   {
-    auto listener = std::make_shared<DnsEndpointListener>(router, dnsCacheSplitRule);
+    auto listener = std::make_shared<DnsEndpointListener>(router);
     EXPECT_EQ(listener->GetName(), "DnsEndpointListener");
   }
 }

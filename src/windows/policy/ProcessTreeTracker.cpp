@@ -436,10 +436,10 @@ void ProcessTreeTracker::ClearAllMock() {
   _ProcessIdMap.clear();
 }
 
-auto ProcessTreeTracker::GetAction(Interface::ProcessId process) -> std::optional<Interface::RoutingAction> {
+auto ProcessTreeTracker::GetPolicy(Interface::ProcessId process) -> std::optional<Interface::ProcessPolicy> {
   auto iterator = _ProcessIdMap.find(process);
   if (iterator != _ProcessIdMap.end()) {
-    return iterator->second.get().Policy.transform([](auto& policy) -> auto { return policy.Action; });
+    return iterator->second.get().Policy;
   }
 
   auto ensureProcessInMap = [&](this auto& self,
@@ -481,10 +481,14 @@ auto ProcessTreeTracker::GetAction(Interface::ProcessId process) -> std::optiona
 
   auto nodeOpt = ensureProcessInMap(process);
   if (nodeOpt.has_value()) {
-    return nodeOpt.value().get().Policy.transform([](auto& policy) -> auto { return policy.Action; });
+    return nodeOpt.value().get().Policy;
   }
 
   return std::nullopt;
+}
+
+auto ProcessTreeTracker::GetAction(Interface::ProcessId process) -> std::optional<Interface::RoutingAction> {
+  return GetPolicy(process).transform([](auto&& policy) -> Interface::RoutingAction { return policy.Action; });
 }
 
 auto ProcessTreeTracker::GetProcessTree() const -> std::vector<Interface::ProcessInfo> {

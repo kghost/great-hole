@@ -40,7 +40,7 @@ public:
 
   // PlatformInterfaceWin32
   virtual auto StartVpnWinDivert(std::span<IpAddress> addresses, std::span<uint8_t> encryptionKey,
-                                 const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks) -> std::error_code = 0;
+                                 const WinDivertDnsConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks) -> std::error_code = 0;
   virtual auto GetDnsForwarderConfiguration() -> DnsForwarderConfiguration = 0;
 
   // Policy Interface

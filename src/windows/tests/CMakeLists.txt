@@ -13,6 +13,7 @@ target_link_libraries(windows_routing_mode_test PRIVATE
   great-hole-application-asan
   great-hole-windows-policy-asan
   great-hole-windows-network-asan
+  great-hole-windows-dns-asan
   great-hole-windows-utils-asan
   GTest::gtest_main
 )

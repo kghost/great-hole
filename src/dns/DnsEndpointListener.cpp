@@ -2,10 +2,8 @@
 
 #include <cassert>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include <boost/log/trivial.hpp>
@@ -14,26 +12,12 @@
 #include "Select.hpp"
 #include "SelectPair.hpp"
 #include "UdpPacketCodec.hpp"
-#include "Utils/Overload.hpp"
 
 namespace gh::dns {
 
-namespace {
-
-constexpr uint16_t kDnsPort = 53;
-constexpr uint16_t kDohPort = 443;
-constexpr uint16_t kDotPort = 853;
-
-} // namespace
-
-DnsEndpointListener::DnsEndpointListener(DnsRouter& router, std::weak_ptr<SplitRule> dnsCacheSplitRule,
-                                         Interface::RoutingAction dohAction)
-    : _Router(router), _DnsCacheSplitRule(std::move(dnsCacheSplitRule)), _DohAction(std::move(dohAction)) {}
+DnsEndpointListener::DnsEndpointListener(DnsRouter& router) : _Router(router) {}
 
 DnsEndpointListener::~DnsEndpointListener() {
-  if (auto splitRule = _DnsCacheSplitRule.lock()) {
-    splitRule->RemoveCallback(*this);
-  }
   if (!_QueryPipe.IsClosed()) {
     _QueryPipe.GetConsumer().DiscardAndClose();
   }
@@ -76,52 +60,7 @@ auto DnsEndpointListener::Write(Packet& packet, Cancel& cancel) -> Omni::Fiber::
   co_return ErrorCode{};
 }
 
-auto DnsEndpointListener::Resolve(const ConnectionTracker::ConnectionKey& key) const
-    -> std::optional<Interface::RoutingAction> {
-  auto resolveUdp = [this](uint16_t remotePort) -> std::optional<Interface::RoutingAction> {
-    if (remotePort == kDnsPort) {
-      return Interface::DnsForwardRoute{
-          .Listener = std::const_pointer_cast<DnsEndpointListener>(shared_from_this()),
-      };
-    }
-    if (remotePort == kDohPort) {
-      return _DohAction;
-    }
-    return std::nullopt;
-  };
-
-  auto resolveTcp = [this](uint16_t remotePort) -> std::optional<Interface::RoutingAction> {
-    if (remotePort == kDohPort || remotePort == kDotPort) {
-      return _DohAction;
-    }
-    return std::nullopt;
-  };
-
-  return std::visit(
-      Overload{
-          [&](const ConnectionTracker::Ip4UdpKey& udp) -> std::optional<Interface::RoutingAction> {
-            return resolveUdp(udp.RemotePort);
-          },
-          [&](const ConnectionTracker::Ip6UdpKey& udp) -> std::optional<Interface::RoutingAction> {
-            return resolveUdp(udp.RemotePort);
-          },
-          [&](const ConnectionTracker::Ip4TcpKey& tcp) -> std::optional<Interface::RoutingAction> {
-            return resolveTcp(tcp.RemotePort);
-          },
-          [&](const ConnectionTracker::Ip6TcpKey& tcp) -> std::optional<Interface::RoutingAction> {
-            return resolveTcp(tcp.RemotePort);
-          },
-          [](const auto&) -> std::optional<Interface::RoutingAction> { return std::nullopt; },
-      },
-      key);
-}
-
-auto DnsEndpointListener::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> {
-  if (auto splitRule = _DnsCacheSplitRule.lock()) {
-    splitRule->AddCallback(*this);
-  }
-  co_return ErrorCode{};
-}
+auto DnsEndpointListener::DoStart() -> Omni::Fiber::Coroutine<ErrorCode> { co_return ErrorCode{}; }
 
 auto DnsEndpointListener::DoWork() -> Omni::Fiber::Coroutine<void> {
   bool stopped = false;
@@ -170,9 +109,6 @@ auto DnsEndpointListener::DoWork() -> Omni::Fiber::Coroutine<void> {
 }
 
 auto DnsEndpointListener::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
-  if (auto splitRule = _DnsCacheSplitRule.lock()) {
-    splitRule->RemoveCallback(*this);
-  }
   _QueryPipe.GetConsumer().DiscardAndClose();
   _ResponsePipe.GetConsumer().DiscardAndClose();
   co_return ErrorCode{};

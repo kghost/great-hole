@@ -50,7 +50,9 @@ public:
 
 ### `InterfaceMonitor` Service
 
-`InterfaceMonitor` inherits from `gh::ServiceBase` and manages background Windows IP Helper notifications. Interfaces are indexed by persistent 64-bit `InterfaceLuid` (`InterfaceKey = uint64_t`).
+`InterfaceMonitor` inherits from `gh::ServiceBase`, `gh::WindowsLocalAddressMonitor`, and `gh::WindowsSystemDnsMonitor`, managing background Windows IP Helper notifications. Interfaces are indexed by persistent 64-bit `InterfaceLuid` (`InterfaceKey = uint64_t`).
+
+- **`IsSystemDnsServer(address_v4 / address_v6) const -> bool`** (`WindowsSystemDnsMonitor`): $O(\log N)$ on-the-fly check of whether an IP address is currently configured as a non-loopback DNS server on an active (`IfOperStatusUp`) Windows adapter.
 
 ```cpp
 #include "InterfaceMonitor.hpp"

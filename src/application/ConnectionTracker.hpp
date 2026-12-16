@@ -131,12 +131,30 @@ public:
         std::optional<uint16_t> LocalPort;
       };
 
+      struct FullNat4 {
+        boost::asio::ip::address_v4 LocalAddress;
+        std::optional<uint16_t> LocalPort;
+        boost::asio::ip::address_v4 RemoteAddress;
+        std::optional<uint16_t> RemotePort;
+      };
+
+      struct FullNat6 {
+        boost::asio::ip::address_v6 LocalAddress;
+        std::optional<uint16_t> LocalPort;
+        boost::asio::ip::address_v6 RemoteAddress;
+        std::optional<uint16_t> RemotePort;
+      };
+
       std::shared_ptr<ConnectionMark> Mark;
-      std::variant<std::monostate, Snat4, Snat6> Nat;
+      std::variant<std::monostate, Snat4, Snat6, FullNat4, FullNat6> Nat;
 
       explicit Action(std::shared_ptr<ConnectionMark> mark) : Mark(std::move(mark)), Nat(std::monostate{}) {}
       explicit Action(std::shared_ptr<ConnectionMark> mark, Snat4 snat) : Mark(std::move(mark)), Nat(std::move(snat)) {}
       explicit Action(std::shared_ptr<ConnectionMark> mark, Snat6 snat) : Mark(std::move(mark)), Nat(std::move(snat)) {}
+      explicit Action(std::shared_ptr<ConnectionMark> mark, FullNat4 fullNat)
+          : Mark(std::move(mark)), Nat(std::move(fullNat)) {}
+      explicit Action(std::shared_ptr<ConnectionMark> mark, FullNat6 fullNat)
+          : Mark(std::move(mark)), Nat(std::move(fullNat)) {}
     };
 
     explicit Selector() = default;
@@ -359,8 +377,9 @@ private:
     using KeyType = ConnectionKeyType;
     static constexpr bool IsNat = true;
     ConnectionKeyType Key;    // Original outbound key
-    ConnectionKeyType NatKey; // Translated (SNAT) key
+    ConnectionKeyType NatKey; // Translated (SNAT or FullNAT) key
     typename ConnectionKeyType::State State;
+    bool IsFullNat = false;
 
     [[nodiscard]] auto GetOriginalKey() const -> const ConnectionKeyType& { return Key; }
     [[nodiscard]] auto GetReverseKey() const -> const ConnectionKeyType& { return NatKey; }
@@ -419,6 +438,7 @@ private:
   static auto ParseConnectionKey(std::span<uint8_t> packet, PacketType type, auto&& function) -> Result;
 
   template <typename Direction> static void ApplySnat(Packet& packet, const ConnectionKey& key);
+  template <typename Direction> static void ApplyFullNat(Packet& packet, const ConnectionKey& key);
   template <typename ConnectionKeyType, typename Nat>
   auto BuildNatKey(const ConnectionKeyType& orig, const Nat& snat) -> std::optional<ConnectionKeyType>;
 

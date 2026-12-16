@@ -78,8 +78,8 @@ On `_WIN32`, `PlatformInterface` inherits from `PlatformInterfaceWin32`, adding 
 
 ### WinDivert VPN & DNS Forwarder
 
-- **`StartVpnWinDivert(std::span<IpAddress> addresses, std::span<uint8_t> encryptionKey, const DnsForwarderConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks) -> std::error_code`**: Starts the local DNS forwarder and the WinDivert-backed VPN tunnel data plane with the assigned local IP addresses and symmetric encryption key. `dnsCallbacks` must remain valid until `StopVpn()` (or `StopEngine()`) returns.
-  - `dnsConfig.Listeners` must contain either **0** entries (in which case Windows injects `DnsEndpointListenerConfiguration{}`) or **1** `DnsEndpointListenerConfiguration{}` tag. Passing `DnsListenerConfiguration` or more than one listener returns `std::errc::invalid_argument`. `dnsConfig.DohAction` configures the routing action for DoH/DoT ports (default `ByPassRoute{}`).
+- **`StartVpnWinDivert(std::span<IpAddress> addresses, std::span<uint8_t> encryptionKey, const WinDivertDnsConfiguration& dnsConfig, DnsForwarderCallbacks& dnsCallbacks) -> std::error_code`**: Starts the Windows WinDivert DNS bridge (`WinDivertDnsBridge` / `DnsForwarder`) and the WinDivert-backed VPN tunnel data plane with the assigned local IP addresses and symmetric encryption key. `dnsCallbacks` must remain valid until `StopVpn()` (or `StopEngine()`) returns.
+  - `dnsConfig` (`WinDivertDnsConfiguration`) wraps `DnsForwarderConfiguration ForwarderConfig` and `RoutingAction DohAction` (default `ByPassRoute{}`, applied to `dnscache` DoH/DoT flows targeting system DNS servers). `ForwarderConfig.Listeners` must contain either **0** entries (auto-injects `DnsEndpointListenerConfiguration{}`) or **1** `DnsEndpointListenerConfiguration{}` tag; passing `DnsListenerConfiguration` or more than one listener returns `std::errc::invalid_argument`.
 - **`GetDnsForwarderConfiguration() -> DnsForwarderConfiguration`**: Retrieves the currently active DNS forwarder configuration.
 
 ### Routing Policy Control
@@ -123,7 +123,7 @@ On `__ANDROID__`, `PlatformInterface` inherits from `PlatformInterfaceAndroid`, 
 - On Windows (`InterfaceWin32.hpp`), the `AddressTypes` concept constrains templates to `Ip4Address` or `Ip6Address`, and `InterfaceAddress<AddressType>` pairs an `Address` with a CIDR `PrefixLength`.
 
 ### Routing Actions & Policies (`RoutingAction`, `ProcessPolicy`)
-A `RoutingAction` variant models per-flow routing decisions (and on Windows, `ProcessPolicy` in `InterfaceWin32.hpp` pairs a `RoutingAction` with a `ProcessPolicy::PolicyScope` of `SingleProcess` or `ProcessSubtree`):
+A `RoutingAction` variant models per-flow routing decisions (and on Windows, `ProcessPolicy` in `InterfaceWin32.hpp` pairs a `RoutingAction` with a `ProcessPolicy::PolicyScope` of `SingleProcess` or `ProcessSubtree`, plus an optional `ProcessPolicy::Dns DnsPolicy` carrying `Ip4DnsServers`, `Ip6DnsServers`, and a `VpnEndpoint` for per-process system-DNS `FullNat` redirection):
 - `ByPassRoute`: Send traffic directly, bypassing the VPN.
 - `DiscardRoute`: Drop matching traffic.
 - `EndpointRoute`: Route traffic through a specific `VpnEndpoint`.

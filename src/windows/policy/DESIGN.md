@@ -109,9 +109,9 @@ The `PolicyRegistry` stores user-defined rules.
 - **Fallback Behavior**: Unmatched processes and flows always fall back to `ByPassRoute`.
 
 ### 3.4. Policy Selector (`gh::policy::PolicySelector`) & `SplitRule` (`gh::SplitRule`)
-The `PolicySelector` implements the `VpnPolicyResolverCallback` interface and coordinates policy resolution:
+The `PolicySelector` implements `WindowsPolicyResolverCallback` (`ResolveProcessPolicy`, returning the full `Interface::ProcessPolicy` including optional `DnsPolicy`) and coordinates policy resolution:
 1. It queries `FlowTracker` for the `ProcessId` of the connection key.
-2. If the PID is found, it queries `ProcessTreeTracker` for the policy associated with that PID.
+2. If the PID is found, it queries `ProcessTreeTracker::GetPolicy(pid)` for the full `ProcessPolicy` associated with that PID (preserving `DnsPolicy` across `ProcessSubtree` inheritance).
 3. For the VPN software process itself (`_CurrentProcess`), `ProcessTreeTracker` registers `SplitRoute` (`ProcessPolicy::PolicyScope::ProcessSubtree`) holding a `std::weak_ptr<SplitRule>` (named `"Vpn"`).
 4. For the Windows `Dnscache` service (`_DnsCacheProcess`), `PolicyEngine` runs `gh::windows::network::DnsCacheServiceMonitor` and updates `ProcessTreeTracker::SetDnsCacheProcess(seq)` on startup and whenever the `Dnscache` PID changes. `ProcessTreeTracker` binds `SplitRoute` (`ProcessPolicy::PolicyScope::SingleProcess`, holding `_DnsCacheSplitRule` named `"DnsCache"`) to `_DnsCacheProcess` (both immediately if already tracked and on `EvaluatePolicyLocked` if SCM notifies before ETW), protecting it from path-rule or user-policy overwrites.
    - *First-packet race after restart*: Because SCM notifications are asynchronous, if a restarted `Dnscache` emits a DNS packet before `DnsCacheServiceMonitor`'s notification is processed on the Boost.Asio thread, that initial flow falls back to `ByPassRoute{}`. To mitigate stale cache entries from that window without adding synchronous SCM RPCs to the `GetAction()` hot path, `PolicyEngine::UpdateDnsCachePid()` flushes the Windows DNS cache (`DnsCacheServiceMonitor::TryFlushWindowsDnsCache()`) immediately after binding the new `ProcessSequence`.

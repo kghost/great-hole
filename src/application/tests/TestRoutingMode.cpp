@@ -1,8 +1,6 @@
-#include <array>
 #include <memory>
 #include <optional>
 #include <variant>
-#include <vector>
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address_v4.hpp>
@@ -10,25 +8,16 @@
 #include <gtest/gtest.h>
 
 #include "ConnectionTracker.hpp"
-#include "DnsPacketEndpoint.hpp"
 #include "EndpointUdpDynMux.hpp"
 #include "InterfaceCommonTypes.hpp"
 #include "RoutingModeTun.hpp"
-#include "VpnClient.hpp"
 #include "SplitRule.hpp"
+#include "VpnClient.hpp"
+
 
 using namespace gh;
 
 namespace {
-
-class StubPolicyResolver : public VpnPolicyResolverCallback {
-public:
-  Interface::RoutingAction NextAction = Interface::ByPassRoute{};
-
-  auto ResolvePolicy(const ConnectionTracker::ConnectionKey& /*key*/) -> Interface::RoutingAction override {
-    return NextAction;
-  }
-};
 
 auto MakeTestSession() -> std::shared_ptr<VpnClientSession> {
   UdpDynMux::PskType psk{};
@@ -44,32 +33,31 @@ auto MakeIp4UdpKey() -> ConnectionTracker::ConnectionKey {
   };
 }
 
-auto MakeIp6UdpKey() -> ConnectionTracker::ConnectionKey {
-  return ConnectionTracker::Ip6UdpKey{
-      .LocalAddress = boost::asio::ip::make_address_v6("fd00::10"),
-      .RemoteAddress = boost::asio::ip::make_address_v6("2001:4860:4860::8888"),
-      .LocalPort = 50001,
-      .RemotePort = 53,
-  };
-}
-
 class StubRoutingModeTun : public RoutingModeTun {
 public:
   using RoutingModeTun::RoutingModeTun;
 
-  auto CreateEndpoint(boost::asio::any_io_executor /*executor*/) -> std::shared_ptr<Endpoint> override { return nullptr; }
+  Interface::RoutingAction NextAction = Interface::ByPassRoute{};
+
+  auto CreateEndpoint(boost::asio::any_io_executor /*executor*/) -> std::shared_ptr<Endpoint> override {
+    return nullptr;
+  }
+
+protected:
+  auto ResolvePolicy(const ConnectionTracker::ConnectionKey& /*key*/) -> Interface::RoutingAction override {
+    return NextAction;
+  }
 };
 
 } // namespace
 
 TEST(RoutingModeTest, TunModeOutputAndInputSelection) {
-  StubPolicyResolver resolver;
   auto splitRule = std::make_shared<SplitRule>();
   auto session = MakeTestSession();
-  StubRoutingModeTun mode(resolver, splitRule);
+  StubRoutingModeTun mode(splitRule);
 
   // Output: EndpointRoute -> RouteVia without NAT
-  resolver.NextAction = Interface::EndpointRoute{.Endpoint = session};
+  mode.NextAction = Interface::EndpointRoute{.Endpoint = session};
   auto outAction = mode.SelectOutput(MakeIp4UdpKey());
   ASSERT_TRUE(outAction.has_value());
   EXPECT_TRUE(std::holds_alternative<std::monostate>(outAction->Nat));
@@ -78,7 +66,7 @@ TEST(RoutingModeTest, TunModeOutputAndInputSelection) {
   EXPECT_TRUE(std::holds_alternative<VpnClient::Mark::RouteVia>(outMark->GetValue()));
 
   // Output: ByPassRoute -> Bypass
-  resolver.NextAction = Interface::ByPassRoute{};
+  mode.NextAction = Interface::ByPassRoute{};
   auto bypassAction = mode.SelectOutput(MakeIp4UdpKey());
   ASSERT_TRUE(bypassAction.has_value());
   auto bypassMark = std::dynamic_pointer_cast<VpnClient::Mark>(bypassAction->Mark);

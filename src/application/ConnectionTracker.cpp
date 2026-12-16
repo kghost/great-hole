@@ -61,6 +61,16 @@ void FinalizeChecksum(uint16_t& checksum, uint32_t changes) {
   }
   checksum = static_cast<uint16_t>(~total);
 }
+
+void FinalizeUdpChecksum(uint16_t& checksum, uint32_t changes, bool allowZero) {
+  if (allowZero && checksum == 0) {
+    return;
+  }
+  FinalizeChecksum(checksum, changes);
+  if (checksum == 0) {
+    checksum = 0xFFFF;
+  }
+}
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
 
 } // namespace
@@ -231,6 +241,139 @@ template <typename Direction> void ConnectionTracker::ApplySnat(Packet& packet, 
            });
 }
 
+template <typename Direction> void ConnectionTracker::ApplyFullNat(Packet& packet, const ConnectionKey& key) {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  reinterpret_cast<IPHeader*>(packet.Data().data())
+      ->As(packet.Data(), false,
+           Overload{
+               [&](std::span<uint8_t> ip4span, IPv4Header* ip4) -> void {
+                 ip4->Next(
+                     ip4span, false,
+                     Overload{
+                         [&](std::span<uint8_t> /*tcpspan*/, TCPHeader* tcp) -> void {
+                           assert(std::holds_alternative<Ip4TcpKey>(key));
+                           const auto& nat = std::get<Ip4TcpKey>(key);
+                           if constexpr (std::is_same_v<Direction, ConnectionDirectionOutput>) {
+                             uint32_t ipChanges = UpdateField32(ip4->SrcIp, ArchEndian(nat.LocalAddress.to_uint())) +
+                                                  UpdateField32(ip4->DestIp, ArchEndian(nat.RemoteAddress.to_uint()));
+                             uint32_t portChanges = UpdateField16(tcp->SrcPort, ArchEndian(nat.LocalPort)) +
+                                                    UpdateField16(tcp->DestPort, ArchEndian(nat.RemotePort));
+                             FinalizeChecksum(tcp->Checksum, ipChanges + portChanges);
+                             FinalizeChecksum(ip4->Checksum, ipChanges);
+                           } else {
+                             uint32_t ipChanges = UpdateField32(ip4->DestIp, ArchEndian(nat.LocalAddress.to_uint())) +
+                                                  UpdateField32(ip4->SrcIp, ArchEndian(nat.RemoteAddress.to_uint()));
+                             uint32_t portChanges = UpdateField16(tcp->DestPort, ArchEndian(nat.LocalPort)) +
+                                                    UpdateField16(tcp->SrcPort, ArchEndian(nat.RemotePort));
+                             FinalizeChecksum(tcp->Checksum, ipChanges + portChanges);
+                             FinalizeChecksum(ip4->Checksum, ipChanges);
+                           }
+                         },
+                         [&](std::span<uint8_t> /*udpspan*/, UDPHeader* udp) -> void {
+                           assert(std::holds_alternative<Ip4UdpKey>(key));
+                           const auto& nat = std::get<Ip4UdpKey>(key);
+                           if constexpr (std::is_same_v<Direction, ConnectionDirectionOutput>) {
+                             uint32_t ipChanges = UpdateField32(ip4->SrcIp, ArchEndian(nat.LocalAddress.to_uint())) +
+                                                  UpdateField32(ip4->DestIp, ArchEndian(nat.RemoteAddress.to_uint()));
+                             uint32_t portChanges = UpdateField16(udp->SrcPort, ArchEndian(nat.LocalPort)) +
+                                                    UpdateField16(udp->DestPort, ArchEndian(nat.RemotePort));
+                             FinalizeUdpChecksum(udp->Checksum, ipChanges + portChanges, true);
+                             FinalizeChecksum(ip4->Checksum, ipChanges);
+                           } else {
+                             uint32_t ipChanges = UpdateField32(ip4->DestIp, ArchEndian(nat.LocalAddress.to_uint())) +
+                                                  UpdateField32(ip4->SrcIp, ArchEndian(nat.RemoteAddress.to_uint()));
+                             uint32_t portChanges = UpdateField16(udp->DestPort, ArchEndian(nat.LocalPort)) +
+                                                    UpdateField16(udp->SrcPort, ArchEndian(nat.RemotePort));
+                             FinalizeUdpChecksum(udp->Checksum, ipChanges + portChanges, true);
+                             FinalizeChecksum(ip4->Checksum, ipChanges);
+                           }
+                         },
+                         [&](std::span<uint8_t> /*icmpspan*/, ICMPv4Header* icmp) -> void {
+                           assert(std::holds_alternative<IcmpKey>(key));
+                           const auto& nat = std::get<IcmpKey>(key);
+                           uint32_t ipChanges = 0;
+                           if constexpr (std::is_same_v<Direction, ConnectionDirectionOutput>) {
+                             ipChanges = UpdateField32(ip4->SrcIp, ArchEndian(nat.LocalAddress.to_uint())) +
+                                         UpdateField32(ip4->DestIp, ArchEndian(nat.RemoteAddress.to_uint()));
+                           } else {
+                             ipChanges = UpdateField32(ip4->DestIp, ArchEndian(nat.LocalAddress.to_uint())) +
+                                         UpdateField32(ip4->SrcIp, ArchEndian(nat.RemoteAddress.to_uint()));
+                           }
+                           FinalizeChecksum(ip4->Checksum, ipChanges);
+                           uint32_t idChanges = UpdateField16(icmp->Body.Echo.Id, ArchEndian(nat.Id));
+                           FinalizeChecksum(icmp->Checksum, idChanges);
+                         },
+                         [&](std::span<uint8_t> /*span*/, std::string err) -> void {
+                           BOOST_LOG_TRIVIAL(info) << "ConnectionTracker: ApplyFullNat error " << err;
+                         },
+                     });
+               },
+               [&](std::span<uint8_t> ip6span, IPv6Header* ip6) -> void {
+                 ip6->Next(
+                     ip6span, false,
+                     Overload{
+                         [&](this auto& self, std::span<uint8_t> hopByHopSpan, IPv6HopByHopHeader* hopByHop) -> void {
+                           return hopByHop->Next(hopByHopSpan, false, self);
+                         },
+                         [&](std::span<uint8_t> /*tcpspan*/, TCPHeader* tcp) -> void {
+                           assert(std::holds_alternative<Ip6TcpKey>(key));
+                           const auto& nat = std::get<Ip6TcpKey>(key);
+                           if constexpr (std::is_same_v<Direction, ConnectionDirectionOutput>) {
+                             uint32_t ipChanges = UpdateField128(ip6->SrcIp, nat.LocalAddress.to_bytes()) +
+                                                  UpdateField128(ip6->DestIp, nat.RemoteAddress.to_bytes());
+                             uint32_t portChanges = UpdateField16(tcp->SrcPort, ArchEndian(nat.LocalPort)) +
+                                                    UpdateField16(tcp->DestPort, ArchEndian(nat.RemotePort));
+                             FinalizeChecksum(tcp->Checksum, ipChanges + portChanges);
+                           } else {
+                             uint32_t ipChanges = UpdateField128(ip6->DestIp, nat.LocalAddress.to_bytes()) +
+                                                  UpdateField128(ip6->SrcIp, nat.RemoteAddress.to_bytes());
+                             uint32_t portChanges = UpdateField16(tcp->DestPort, ArchEndian(nat.LocalPort)) +
+                                                    UpdateField16(tcp->SrcPort, ArchEndian(nat.RemotePort));
+                             FinalizeChecksum(tcp->Checksum, ipChanges + portChanges);
+                           }
+                         },
+                         [&](std::span<uint8_t> /*udpspan*/, UDPHeader* udp) -> void {
+                           assert(std::holds_alternative<Ip6UdpKey>(key));
+                           const auto& nat = std::get<Ip6UdpKey>(key);
+                           if constexpr (std::is_same_v<Direction, ConnectionDirectionOutput>) {
+                             uint32_t ipChanges = UpdateField128(ip6->SrcIp, nat.LocalAddress.to_bytes()) +
+                                                  UpdateField128(ip6->DestIp, nat.RemoteAddress.to_bytes());
+                             uint32_t portChanges = UpdateField16(udp->SrcPort, ArchEndian(nat.LocalPort)) +
+                                                    UpdateField16(udp->DestPort, ArchEndian(nat.RemotePort));
+                             FinalizeUdpChecksum(udp->Checksum, ipChanges + portChanges, false);
+                           } else {
+                             uint32_t ipChanges = UpdateField128(ip6->DestIp, nat.LocalAddress.to_bytes()) +
+                                                  UpdateField128(ip6->SrcIp, nat.RemoteAddress.to_bytes());
+                             uint32_t portChanges = UpdateField16(udp->DestPort, ArchEndian(nat.LocalPort)) +
+                                                    UpdateField16(udp->SrcPort, ArchEndian(nat.RemotePort));
+                             FinalizeUdpChecksum(udp->Checksum, ipChanges + portChanges, false);
+                           }
+                         },
+                         [&](std::span<uint8_t> /*icmpspan*/, ICMPv6Header* icmpv6) -> void {
+                           assert(std::holds_alternative<Icmp6Key>(key));
+                           const auto& nat = std::get<Icmp6Key>(key);
+                           uint32_t ipChanges = 0;
+                           if constexpr (std::is_same_v<Direction, ConnectionDirectionOutput>) {
+                             ipChanges = UpdateField128(ip6->SrcIp, nat.LocalAddress.to_bytes()) +
+                                         UpdateField128(ip6->DestIp, nat.RemoteAddress.to_bytes());
+                           } else {
+                             ipChanges = UpdateField128(ip6->DestIp, nat.LocalAddress.to_bytes()) +
+                                         UpdateField128(ip6->SrcIp, nat.RemoteAddress.to_bytes());
+                           }
+                           uint32_t idChanges = UpdateField16(icmpv6->Body.Echo.Id, ArchEndian(nat.Id));
+                           FinalizeChecksum(icmpv6->Checksum, ipChanges + idChanges);
+                         },
+                         [&](std::span<uint8_t> /*span*/, std::string err) -> void {
+                           BOOST_LOG_TRIVIAL(info) << "ConnectionTracker: ApplyFullNat error " << err;
+                         },
+                     });
+               },
+               [&](std::span<uint8_t> /*span*/, std::string err) -> void {
+                 BOOST_LOG_TRIVIAL(info) << "ConnectionTracker: ApplyFullNat error " << err;
+               },
+           });
+}
+
 template <typename ConnectionKeyType, typename Nat>
 auto ConnectionTracker::BuildNatKey(const ConnectionKeyType& orig, const Nat& nat) -> std::optional<ConnectionKeyType> {
   assert((std::is_same_v<decltype(orig.LocalAddress), decltype(nat.LocalAddress)>));
@@ -238,6 +381,12 @@ auto ConnectionTracker::BuildNatKey(const ConnectionKeyType& orig, const Nat& na
     auto tryBuildAndCheck = [&](std::optional<uint16_t> candidate) -> std::optional<ConnectionKeyType> {
       ConnectionKeyType result = orig;
       result.LocalAddress = nat.LocalAddress;
+      if constexpr (requires { nat.RemoteAddress; }) {
+        result.RemoteAddress = nat.RemoteAddress;
+        if constexpr (requires { result.RemotePort; }) {
+          result.RemotePort = nat.RemotePort.value_or(orig.RemotePort);
+        }
+      }
       if constexpr (requires { result.LocalPort; }) {
         result.LocalPort = candidate.value_or(orig.LocalPort);
       } else if constexpr (requires { result.Id; }) {
@@ -295,10 +444,17 @@ auto ConnectionTracker::LookupAndUpdate(Packet& packet, ConnectionTracker::Selec
 
         auto ApplySnatHelper = [](Packet& packet, const auto& entry) -> void {
           if constexpr (std::decay_t<decltype(entry)>::IsNat) {
-            if constexpr (std::is_same_v<Direction, ConnectionDirectionOutput>) {
-              ApplySnat<Direction>(packet, ConnectionKey(entry.NatKey));
+            const auto targetKey = [&]() -> ConnectionKey {
+              if constexpr (std::is_same_v<Direction, ConnectionDirectionOutput>) {
+                return ConnectionKey(entry.NatKey);
+              } else {
+                return ConnectionKey(entry.Key);
+              }
+            }();
+            if (entry.IsFullNat) {
+              ApplyFullNat<Direction>(packet, targetKey);
             } else {
-              ApplySnat<Direction>(packet, ConnectionKey(entry.Key));
+              ApplySnat<Direction>(packet, targetKey);
             }
           } else {
             static_assert(std::decay_t<decltype(entry)>::IsNat == false);
@@ -350,6 +506,7 @@ auto ConnectionTracker::LookupAndUpdate(Packet& packet, ConnectionTracker::Selec
                    "SNAT action is only supported on output direction");
           }
           ConnectionEntryPtr newEntry;
+          bool isFullNat = false;
           auto natKey = std::visit( //
               Overload{
                   [&](Selector::Action::Snat4& snat) -> std::optional<ConnectionKeyType> {
@@ -357,6 +514,14 @@ auto ConnectionTracker::LookupAndUpdate(Packet& packet, ConnectionTracker::Selec
                   },
                   [&](Selector::Action::Snat6& snat) -> std::optional<ConnectionKeyType> {
                     return BuildNatKey(parsedKey, snat);
+                  },
+                  [&](Selector::Action::FullNat4& fullNat) -> std::optional<ConnectionKeyType> {
+                    isFullNat = true;
+                    return BuildNatKey(parsedKey, fullNat);
+                  },
+                  [&](Selector::Action::FullNat6& fullNat) -> std::optional<ConnectionKeyType> {
+                    isFullNat = true;
+                    return BuildNatKey(parsedKey, fullNat);
                   },
                   [&](std::monostate) -> std::optional<ConnectionKeyType> { return std::nullopt; },
               },
@@ -367,7 +532,8 @@ auto ConnectionTracker::LookupAndUpdate(Packet& packet, ConnectionTracker::Selec
                 .NatKey = natKey.value(),
                 .State = typename ConnectionKeyType::State{
                     std::in_place_type<Direction>, [&] -> std::shared_ptr<ConnectionMark> { return action.Mark; }, now,
-                    keyExtra}});
+                    keyExtra},
+                .IsFullNat = isFullNat});
           } else {
             newEntry = std::make_shared<TrackedConnectionEntry>(ConnectionEntry<ConnectionKeyType>{
                 .Key = parsedKey,

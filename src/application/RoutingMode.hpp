@@ -3,7 +3,6 @@
 #include <memory>
 #include <optional>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include <boost/asio/any_io_executor.hpp>
@@ -15,26 +14,10 @@
 #include "ErrorCode.hpp"
 #include "Filter.hpp"
 #include "FilterXor.hpp"
-#include "InterfaceCommonTypes.hpp"
-#include "SplitRule.hpp"
 
 namespace gh {
 
 class VpnClientSession;
-
-class VpnPolicyResolverCallback {
-public:
-  explicit VpnPolicyResolverCallback() = default;
-  virtual ~VpnPolicyResolverCallback() = default;
-
-  VpnPolicyResolverCallback(const VpnPolicyResolverCallback&) = default;
-  VpnPolicyResolverCallback(VpnPolicyResolverCallback&&) = delete;
-  auto operator=(const VpnPolicyResolverCallback&) -> VpnPolicyResolverCallback& = default;
-  auto operator=(VpnPolicyResolverCallback&&) -> VpnPolicyResolverCallback& = delete;
-
-  [[nodiscard]] virtual auto ResolvePolicy(const ConnectionTracker::ConnectionKey& key)
-      -> Interface::RoutingAction = 0;
-};
 
 class RoutingMode {
 public:
@@ -63,8 +46,7 @@ public:
 
   virtual auto SelectOutput(const ConnectionTracker::ConnectionKey& key)
       -> std::optional<ConnectionTracker::Selector::Action> = 0;
-  virtual auto SelectInput(const ConnectionTracker::ConnectionKey& key,
-                           const std::weak_ptr<VpnClientSession>& session)
+  virtual auto SelectInput(const ConnectionTracker::ConnectionKey& key, const std::weak_ptr<VpnClientSession>& session)
       -> std::optional<ConnectionTracker::Selector::Action> = 0;
 
   class OutputSelector final : public ConnectionTracker::Selector {
@@ -104,17 +86,6 @@ public:
     RoutingMode& _Mode;
     std::weak_ptr<VpnClientSession> _Session;
   };
-
-protected:
-  static auto ResolvePolicyAction(VpnPolicyResolverCallback& policyResolver,
-                                  const ConnectionTracker::ConnectionKey& key)
-      -> Interface::RoutingAction {
-    auto action = policyResolver.ResolvePolicy(key);
-    if (const auto* splitRoute = std::get_if<Interface::SplitRoute>(&action)) {
-      action = SplitRule::ResolveRoute(*splitRoute, key);
-    }
-    return action;
-  }
 };
 
 } // namespace gh

@@ -2,6 +2,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <variant>
 
@@ -22,10 +23,11 @@
 #include "Logger.hpp"
 #include "ServiceBase.hpp"
 #include "WindowsLocalAddressMonitor.hpp"
+#include "WindowsSystemDnsMonitor.hpp"
 
 namespace gh::windows::network {
 
-class InterfaceMonitor : public ServiceBase, public WindowsLocalAddressMonitor {
+class InterfaceMonitor : public ServiceBase, public WindowsLocalAddressMonitor, public WindowsSystemDnsMonitor {
 public:
   template <Interface::AddressTypes AddressType> using InterfaceAddress = Interface::InterfaceAddress<AddressType>;
   template <Interface::AddressTypes AddressType> using IpInterfaceInfo = Interface::IpInterfaceInfo<AddressType>;
@@ -43,6 +45,8 @@ public:
   // Retrieves the current cached snapshot of Windows network interfaces and their IP addresses.
   [[nodiscard]] auto GetInterfaces(bool refresh) -> const std::map<Interface::InterfaceLuid, Interface::InterfaceInfo>&;
   [[nodiscard]] auto GetAddressInfo(const Address& address) const -> std::optional<IpAddressInfo> override;
+  [[nodiscard]] auto IsSystemDnsServer(const boost::asio::ip::address_v4& address) const -> bool override;
+  [[nodiscard]] auto IsSystemDnsServer(const boost::asio::ip::address_v6& address) const -> bool override;
 
   // Refreshes cached snapshots of IP interfaces and addresses.
   void Refresh();
@@ -67,6 +71,7 @@ private:
 
   auto QueryAddresses() -> std::map<Address, IpAddressInfo>;
   auto QueryIpInterfaces() -> std::map<Interface::InterfaceLuid, Interface::InterfaceInfo>;
+  void RefreshDnsServers();
   static auto ConvertSockaddrInet(const SOCKADDR_INET& addr) -> std::optional<Address>;
   auto HandleAddressChangeEvent(AddressChangeEvent& event) -> bool;
   void HandleInterfaceChangeEvent(InterfaceChangeEvent& event);
@@ -77,6 +82,8 @@ private:
 
   std::map<Address, IpAddressInfo> _Addresses;
   std::map<Interface::InterfaceLuid, Interface::InterfaceInfo> _Interfaces;
+  std::set<boost::asio::ip::address_v4> _SystemDnsServers4;
+  std::set<boost::asio::ip::address_v6> _SystemDnsServers6;
   Omni::Fiber::ExternalQueue<MonitorEvent> _TaskQueue;
   mutable base::ComponentLogger _Logger{boost::log::keywords::channel = "InterfaceMonitor"};
 };

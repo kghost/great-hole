@@ -12,30 +12,24 @@
 
 #include "ConnectionTracker.hpp"
 #include "Coroutine.hpp"
-#include "DnsForwarder.hpp"
 #include "Endpoint.hpp"
 #include "EndpointWinDivert.hpp"
 #include "ErrorCode.hpp"
 #include "InterfaceCommonTypes.hpp"
+#include "PolicySelector.hpp"
 #include "RoutingMode.hpp"
 #include "SplitRule.hpp"
+#include "WinDivertDnsBridge.hpp"
 #include "WindowsLocalAddressMonitor.hpp"
 
 namespace gh {
 
 class RoutingModeWinDivert : public RoutingMode, public WinDivertRouteCallback {
 public:
-  struct DnsForwarderOptions {
-    boost::asio::any_io_executor Executor;
-    Interface::DnsForwarderConfiguration Config;
-    Interface::DnsForwarderCallbacks& Callbacks;
-    std::weak_ptr<SplitRule> DnsCacheSplitRule;
-  };
-
-  RoutingModeWinDivert(VpnPolicyResolverCallback& policyResolver, std::weak_ptr<SplitRule> vpnSplitRule,
+  RoutingModeWinDivert(policy::WindowsPolicyResolverCallback& policyResolver, std::weak_ptr<SplitRule> vpnSplitRule,
                        WindowsLocalAddressMonitor& windowsLocalAddressMonitor,
                        std::span<const Interface::IpAddress> addresses,
-                       std::optional<DnsForwarderOptions> dnsOptions = std::nullopt);
+                       std::shared_ptr<windows::dns::WinDivertDnsBridge> dnsBridge = nullptr);
   ~RoutingModeWinDivert() override = default;
 
   RoutingModeWinDivert(const RoutingModeWinDivert&) = delete;
@@ -64,13 +58,12 @@ private:
     std::vector<boost::asio::ip::address_v6> Ip6Addresses;
   };
 
-  VpnPolicyResolverCallback& _PolicyResolver;
+  policy::WindowsPolicyResolverCallback& _PolicyResolver;
   std::weak_ptr<SplitRule> _VpnSplitRule;
   WindowsLocalAddressMonitor& _WindowsLocalAddressMonitor;
   std::optional<std::reference_wrapper<ConnectionTracker>> _ConnectionTracker;
   NatContext _NatContext;
-  std::optional<DnsForwarderOptions> _DnsOptions;
-  std::shared_ptr<dns::DnsForwarder> _DnsForwarder;
+  std::shared_ptr<windows::dns::WinDivertDnsBridge> _DnsBridge;
 };
 
 } // namespace gh

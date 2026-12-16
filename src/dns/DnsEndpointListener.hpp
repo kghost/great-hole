@@ -1,11 +1,9 @@
 #pragma once
 
 #include <memory>
-#include <optional>
 #include <string>
 
 #include "Cancel.hpp"
-#include "ConnectionTracker.hpp"
 #include "Coroutine.hpp"
 #include "DnsListenerBase.hpp"
 #include "DnsPacketEndpoint.hpp"
@@ -13,7 +11,6 @@
 #include "InterfaceCommonTypes.hpp"
 #include "Packet.hpp"
 #include "Pipe.hpp"
-#include "SplitRule.hpp"
 
 namespace gh::dns {
 
@@ -21,11 +18,9 @@ class DnsRouter;
 
 class DnsEndpointListener : public DnsPacketEndpoint,
                             public DnsListenerBase,
-                            public SplitRule::Callback,
                             public std::enable_shared_from_this<DnsEndpointListener> {
 public:
-  explicit DnsEndpointListener(DnsRouter& router, std::weak_ptr<SplitRule> dnsCacheSplitRule,
-                               Interface::RoutingAction dohAction = Interface::ByPassRoute{});
+  explicit DnsEndpointListener(DnsRouter& router);
   ~DnsEndpointListener() override;
 
   DnsEndpointListener(const DnsEndpointListener&) = delete;
@@ -44,9 +39,6 @@ public:
   auto Read(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> override;
   auto Write(Packet& packet, Cancel& cancel) -> Omni::Fiber::Coroutine<ErrorCode> override;
 
-  [[nodiscard]] auto Resolve(const ConnectionTracker::ConnectionKey& key) const
-      -> std::optional<Interface::RoutingAction> override;
-
 protected:
   auto DoStart() -> Omni::Fiber::Coroutine<ErrorCode> override;
   auto DoWork() -> Omni::Fiber::Coroutine<void> override;
@@ -54,8 +46,6 @@ protected:
 
 private:
   DnsRouter& _Router;
-  std::weak_ptr<SplitRule> _DnsCacheSplitRule;
-  Interface::RoutingAction _DohAction;
   Omni::Fiber::Pipe<Packet> _QueryPipe;
   Omni::Fiber::Pipe<Packet> _ResponsePipe;
 };

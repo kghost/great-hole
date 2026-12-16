@@ -13,7 +13,6 @@
 
 #include <boost/log/trivial.hpp>
 
-#include "DnsCacheServiceMonitor.hpp"
 #include "EndpointWinDivert.hpp"
 #include "ErrorCode.hpp"
 #include "PacketHeader.hpp"
@@ -60,13 +59,13 @@ auto GetPacketIpAddress(Packet& packet) -> std::variant<std::monostate, PacketAd
 
 } // namespace
 
-RoutingModeWinDivert::RoutingModeWinDivert(VpnPolicyResolverCallback& policyResolver,
+RoutingModeWinDivert::RoutingModeWinDivert(policy::WindowsPolicyResolverCallback& policyResolver,
                                            std::weak_ptr<SplitRule> vpnSplitRule,
                                            WindowsLocalAddressMonitor& windowsLocalAddressMonitor,
                                            std::span<const Interface::IpAddress> addresses,
-                                           std::optional<DnsForwarderOptions> dnsOptions)
+                                           std::shared_ptr<windows::dns::WinDivertDnsBridge> dnsBridge)
     : _PolicyResolver(policyResolver), _VpnSplitRule(std::move(vpnSplitRule)),
-      _WindowsLocalAddressMonitor(windowsLocalAddressMonitor), _DnsOptions(std::move(dnsOptions)) {
+      _WindowsLocalAddressMonitor(windowsLocalAddressMonitor), _DnsBridge(std::move(dnsBridge)) {
   for (const auto& address : addresses) {
     std::visit(
         Overload{
@@ -79,42 +78,17 @@ RoutingModeWinDivert::RoutingModeWinDivert(VpnPolicyResolverCallback& policyReso
 void RoutingModeWinDivert::AttachConnectionTracker(ConnectionTracker& tracker) { _ConnectionTracker = tracker; }
 
 auto RoutingModeWinDivert::Start() -> Omni::Fiber::Coroutine<ErrorCode> {
-  if (!_DnsOptions.has_value()) {
+  if (!_DnsBridge) {
     co_return ErrorCode{};
   }
-  auto resolvedConfig = _DnsOptions->Config;
-  if (resolvedConfig.Listeners.empty()) {
-    resolvedConfig.Listeners.emplace_back(Interface::DnsEndpointListenerConfiguration{});
-  } else if (resolvedConfig.Listeners.size() == 1 &&
-             std::holds_alternative<Interface::DnsEndpointListenerConfiguration>(resolvedConfig.Listeners.front())) {
-    // Preserve single DnsEndpointListenerConfiguration tag.
-  } else {
-    co_return std::make_error_code(std::errc::invalid_argument);
-  }
-
-  _DnsForwarder =
-      std::make_shared<dns::DnsForwarder>(_DnsOptions->Executor, std::move(resolvedConfig), _DnsOptions->Callbacks,
-                                          _VpnSplitRule, _DnsOptions->DnsCacheSplitRule);
-  auto errDns = co_await _DnsForwarder->Start();
-  if (errDns) {
-    _DnsForwarder.reset();
-    co_return errDns;
-  }
-
-  co_await windows::network::DnsCacheServiceMonitor::TryFlushWindowsDnsCache(_DnsOptions->Executor);
-  co_return ErrorCode{};
+  co_return co_await _DnsBridge->Start();
 }
 
 auto RoutingModeWinDivert::Stop() -> Omni::Fiber::Coroutine<ErrorCode> {
-  if (!_DnsForwarder) {
+  if (!_DnsBridge) {
     co_return ErrorCode{};
   }
-  auto errDns = co_await _DnsForwarder->Stop();
-  _DnsForwarder.reset();
-  if (_DnsOptions.has_value()) {
-    co_await windows::network::DnsCacheServiceMonitor::TryFlushWindowsDnsCache(_DnsOptions->Executor);
-  }
-  co_return errDns;
+  co_return co_await _DnsBridge->Stop();
 }
 
 auto RoutingModeWinDivert::CreateEndpoint(boost::asio::any_io_executor executor) -> std::shared_ptr<Endpoint> {
@@ -122,16 +96,30 @@ auto RoutingModeWinDivert::CreateEndpoint(boost::asio::any_io_executor executor)
 }
 
 auto RoutingModeWinDivert::GetDnsForwarderConfiguration() const -> Interface::DnsForwarderConfiguration {
-  if (!_DnsForwarder) {
+  if (!_DnsBridge) {
     return Interface::DnsForwarderConfiguration{};
   }
-  return _DnsForwarder->GetConfiguration();
+  return _DnsBridge->GetDnsForwarderConfiguration();
 }
 
 auto RoutingModeWinDivert::SelectOutput(const ConnectionTracker::ConnectionKey& key)
     -> std::optional<ConnectionTracker::Selector::Action> {
   using Action = ConnectionTracker::Selector::Action;
-  auto action = ResolvePolicyAction(_PolicyResolver, key);
+  auto policy = _PolicyResolver.ResolveProcessPolicy(key);
+  if (policy.DnsPolicy.has_value() && _DnsBridge) {
+    auto tunIp4 =
+        _NatContext.Ip4Addresses.empty() ? std::nullopt : std::optional<boost::asio::ip::address_v4>{_NatContext.Ip4Addresses[0]};
+    auto tunIp6 =
+        _NatContext.Ip6Addresses.empty() ? std::nullopt : std::optional<boost::asio::ip::address_v6>{_NatContext.Ip6Addresses[0]};
+    if (auto dnsAction = _DnsBridge->SelectProcessDnsAction(key, *policy.DnsPolicy, tunIp4, tunIp6);
+        dnsAction.has_value()) {
+      return dnsAction;
+    }
+  }
+  auto action = std::move(policy.Action);
+  if (const auto* splitRoute = std::get_if<Interface::SplitRoute>(&action)) {
+    action = SplitRule::ResolveRoute(*splitRoute, key);
+  }
   return std::visit(
       Overload{[](const Interface::ByPassRoute&) -> std::optional<Action> {
                  return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
