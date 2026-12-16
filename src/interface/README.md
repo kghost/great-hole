@@ -179,7 +179,10 @@ void RunExample() {
   };
   std::array<uint8_t, 32> key{ /* encryption key */ };
 
-  gh::Interface::DnsForwarderConfiguration dnsConfig{ /* upstream pools & routes */ };
+  gh::Interface::WinDivertDnsConfiguration dnsConfig{
+      .ForwarderConfig = { /* upstream pools & routes */ },
+      .DohAction = gh::Interface::ByPassRoute{},
+  };
   MyDnsCallbacks dnsCallbacks;
   if (auto ec = platform->StartVpnWinDivert(addrs, key, dnsConfig, dnsCallbacks); !ec) {
     platform->StartEndpoint(endpoint);
