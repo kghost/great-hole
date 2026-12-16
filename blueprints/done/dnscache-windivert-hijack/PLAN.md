@@ -1,4 +1,4 @@
-# WinDivert-Based `dnscache` DNS Policy & `Endpoint`-Based Listener Plan
+# DONE: WinDivert-Based `dnscache` DNS Policy & `Endpoint`-Based Listener Plan
 
 Replace Windows adapter DNS overriding (`SetInterfaceDnsSettings`) with a dedicated **`dnscache` process policy** installed by the upper application into `ProcessTreeTracker`, paired with a **`DnsEndpointListener` deriving from `gh::Endpoint`** unified with `DnsListener` behind `DnsListenerBase`. Because `DnsEndpointListener` speaks the standard `gh::Endpoint` `Read`/`Write` interface, it plugs directly into `VpnClient`'s existing `TunSideEndpoint` + `TunPipeline` — requiring **zero changes to `EndpointWinDivert`** and **zero custom glue interfaces**.
 
@@ -52,7 +52,7 @@ flowchart TD
 4. **Simplified `RoutingModeWinDivert`**:
    - Removes the `is_link_local()` and `InSameSubnet()` early bypass checks for now (local/link-local routing can be reintroduced cleanly at the policy level later). Only non-host `SrcIp`, `is_loopback()`, and `is_multicast()` remain on the early bypass path.
 5. **Zero DNS logic in `PolicySelector` or `ProcessTreeTracker`**:
-   - The upper application resolves `dnscache`'s PID (via `QueryService("Dnscache")`) and installs the `PolicyRule::VpnSplitRoute{dnsCacheSplitRule}` policy on its `ProcessSequence` (automatic `dnscache` restart/PID-change tracking is deferred — see `../todo/dnscache-restart-tracking/README.md`).
+   - The upper application resolves `dnscache`'s PID (via `QueryService("Dnscache")`) and installs the `PolicyRule::VpnSplitRoute{dnsCacheSplitRule}` policy on its `ProcessSequence` (automatic `dnscache` restart/PID-change tracking is deferred — see `../dnscache-restart-tracking/README.md`).
    - `VpnClient::Mark::DnsForward` holds `std::weak_ptr<Endpoint>` and `Mark::Validate()` checks `!endpoint.expired()`.
 
 ---
@@ -86,7 +86,7 @@ Each step is designed to be independently buildable, unit-tested, and reviewed b
   - Add `struct DnsForwardRoute { std::weak_ptr<dns::DnsEndpointListener> Listener; };` to `PolicyRule` and `PolicyRule::RoutingAction`.
   - Add `PolicyRule::RoutingAction DohAction = PolicyRule::ByPassRoute{};` to `DnsForwarderConfiguration`.
 - [x] **Upper-application policy installation**:
-  - Expect the upper application to query `QueryService("Dnscache")` (for `ProcessId`) and install the `dnscache` policy on the corresponding `ProcessSequence` (no hardcoded `Dnscache` lookup or restart tracking in `ProcessTreeTracker`; restart tracking is deferred to `../todo/dnscache-restart-tracking/README.md`).
+  - Expect the upper application to query `QueryService("Dnscache")` (for `ProcessId`) and install the `dnscache` policy on the corresponding `ProcessSequence` (no hardcoded `Dnscache` lookup or restart tracking in `ProcessTreeTracker`; restart tracking is deferred to `../dnscache-restart-tracking/README.md`).
   - _(No changes needed in `PolicySelector::ResolvePolicy` — it already resolves `PolicyRule::VpnSplitRoute`!)_
 - [x] **Verify**: Extend `TestPolicySelector` to verify that a process registered with `VpnSplitRoute{dnsCacheSplitRule}` resolves `UDP:53` -> `DnsForwardRoute` and DoH ports -> configured `DohAction`.
 
@@ -146,7 +146,7 @@ Each step is designed to be independently buildable, unit-tested, and reviewed b
 ### Step 7: Documentation Updates & Manual Integration Verification
 
 - [x] Update `DESIGN.md` (and `README.md` for public API additions) in `src/interface`, `src/windows/utils`, `src/windows/policy`, `src/dns`, `src/application`, and `src/windows`.
-- [ ] Manual Windows integration verification:
+- [x] Manual Windows integration verification:
   1. Start VPN + `DnsForwarder` **without** calling `OverrideDnsServers`; confirm `ipconfig /all` keeps original adapter DNS servers.
   2. Run `Resolve-DnsName` for routed & default domains (testing both LAN router IPv4 DNS and IPv6 DNS); verify `OnDnsQueryResult` fires and responses arrive via `DnsUpstream`.
   3. Force-kill the process (`Stop-Process -Force`); verify DNS immediately keeps working with zero OS cleanup.

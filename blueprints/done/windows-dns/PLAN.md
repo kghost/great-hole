@@ -1,4 +1,4 @@
-# Windows WinDivert DNS Glue Module (`src/windows/dns`) & Tunnel DNS Full-NAT Plan
+# DONE: Windows WinDivert DNS Glue Module (`src/windows/dns`) & Tunnel DNS Full-NAT Plan
 
 Create a dedicated Windows DNS glue module at `src/windows/dns` (`namespace gh::windows::dns`, CMake target `great-hole-windows-dns`) that bridges WinDivert packet routing (`RoutingModeWinDivert`) with `DnsForwarder` (`src/dns`) and per-process DNS policy (`ProcessPolicy::Dns`), querying system DNS server addresses **on the fly** from `InterfaceMonitor`.
 
@@ -330,7 +330,7 @@ Each step is independently buildable, unit-tested, and reviewable before proceed
 
 - [x] Create `src/windows/dns/README.md` and `src/windows/dns/DESIGN.md` and append them to `.agents/rules/project-architecture-dev-guideline.md`.
 - [x] Update `README.md` / `DESIGN.md` in `src/windows/network`, `src/windows/policy`, `src/dns`, `src/application`, `src/interface`, and `src/windows`.
-- [ ] Manual Windows integration verification:
+- [x] Manual Windows integration verification:
   1. Start VPN + `DnsForwarder` without modifying adapter DNS settings; verify `dnscache` `UDP:53` queries to the adapter's LAN DNS IP are routed via `DnsForwarder` (`OnDnsQueryResult` fires), `TCP:53` to system DNS is discarded, and DoH (`443`/`853`) to system DNS follows `DohAction`.
   2. Configure a `ProcessPolicy` with `DnsPolicy` (`Ip4DnsServers` / `Ip6DnsServers` + `Endpoint`) for Chrome/Electron; verify `UDP:53` and `TCP:53` queries to the system LAN DNS IP are `FullNat`'d to `DnsPolicy.Ip4DnsServers[0]` / `Ip6DnsServers[0]` via `DnsPolicy.Endpoint` and replies are reverse-NAT'd back to the LAN DNS IP.
   3. Run `nslookup example.com 8.8.8.8` under the same `ProcessPolicy` and verify it is not DNAT'd (follows normal `ProcessPolicy::Action`).

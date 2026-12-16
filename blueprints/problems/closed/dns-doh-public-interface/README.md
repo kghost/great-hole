@@ -8,7 +8,7 @@
 
 ## Problem Statement
 
-There is a mismatch between [blueprints/dnscache-windivert-hijack/PLAN.md](../../../dnscache-windivert-hijack/PLAN.md), [src/interface/InterfaceCommonTypes.hpp](../../../../src/interface/InterfaceCommonTypes.hpp), and [src/windows/Interface.cpp](../../../../src/windows/Interface.cpp) regarding how `DohAction` and `Listeners` are configured through the public `PlatformInterface`:
+There is a mismatch between [blueprints/done/dnscache-windivert-hijack/PLAN.md](../../../done/dnscache-windivert-hijack/PLAN.md), [src/interface/InterfaceCommonTypes.hpp](../../../../src/interface/InterfaceCommonTypes.hpp), and [src/windows/Interface.cpp](../../../../src/windows/Interface.cpp) regarding how `DohAction` and `Listeners` are configured through the public `PlatformInterface`:
 
 1. **`DohAction` cannot be configured on Windows via `PlatformInterface::StartDnsForwarder()`**:
    - `PLAN.md` Step 3 originally specified adding `PolicyRule::RoutingAction DohAction = PolicyRule::ByPassRoute{};` to `DnsForwarderConfiguration`, but the implementation placed `DohAction` exclusively inside `DnsEndpointListenerConfiguration`.
