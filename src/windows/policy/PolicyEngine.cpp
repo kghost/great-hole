@@ -7,6 +7,7 @@
 
 #include "InterfaceWin32.hpp"
 #include "Process.hpp"
+#include "Utils/Overload.hpp"
 #include "WindowsService.hpp"
 
 namespace gh::policy {
@@ -88,28 +89,51 @@ auto PolicyEngine::DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> {
   co_return ErrorCode{};
 }
 
-void PolicyEngine::ClearPathRegistry() { _Registry.Clear(); }
-
-void PolicyEngine::AddPathPolicy(const std::string& path, const Interface::ProcessPolicy& policy) {
-  _Registry.AddPathRule(path, policy);
-  _Selector.GetProcessTreeTracker().ApplyPathRule(path, policy);
+auto PolicyEngine::AddPathPolicy(const Interface::ProcessPolicy& policy) -> std::expected<void, std::string> {
+  auto result = _Registry.AddPathRule(policy);
+  if (!result) {
+    return result;
+  }
+  _Selector.GetProcessTreeTracker().ReevaluateAllPolicies();
+  return {};
 }
 
-void PolicyEngine::RemovePathPolicy(const std::string& path) { _Registry.RemovePathRule(path); }
-
-auto PolicyEngine::GetAllPolicies() const -> std::unordered_map<std::string, Interface::ProcessPolicy> {
-  return _Registry.GetAllPolicies();
+auto PolicyEngine::GetPathPolicies() const -> std::vector<std::shared_ptr<const Interface::ProcessPolicy>> {
+  return _Registry.GetPathRules();
 }
 
-auto PolicyEngine::AddProcessPolicy(Interface::ProcessSequence process, const Interface::ProcessPolicy& policy)
+auto PolicyEngine::RemovePolicy(const Interface::ProcessPolicy::PolicyOrigin& origin)
     -> std::expected<void, std::string> {
-  return _Selector.GetProcessTreeTracker().RegisterProcessPolicy(process, policy);
+  return std::visit(
+      Overload{
+          [this, &origin](const Interface::ProcessPolicy::PathRuleOrigin& pathOrigin)
+              -> std::expected<void, std::string> {
+            _Registry.RemovePathRule(pathOrigin.SourcePath);
+            return _Selector.GetProcessTreeTracker().RemovePolicy(origin);
+          },
+          [this, &origin](const Interface::ProcessPolicy::ExplicitOrigin&) -> std::expected<void, std::string> {
+            return _Selector.GetProcessTreeTracker().RemovePolicy(origin);
+          },
+          [](const Interface::ProcessPolicy::SystemOrigin&) -> std::expected<void, std::string> {
+            return std::unexpected("Cannot remove system policy");
+          },
+          [](const Interface::ProcessPolicy::LaunchOrigin&) -> std::expected<void, std::string> {
+            return std::unexpected("Cannot remove policy by LaunchOrigin; use ExplicitOrigin");
+          },
+      },
+      origin);
 }
 
-auto PolicyEngine::LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                                    const Interface::ProcessPolicy& policy)
+auto PolicyEngine::AddProcessPolicy(const Interface::ProcessPolicy& policy) -> std::expected<void, std::string> {
+  if (!std::holds_alternative<Interface::ProcessPolicy::ExplicitOrigin>(policy.Origin)) {
+    return std::unexpected("AddProcessPolicy requires ExplicitOrigin");
+  }
+  return _Selector.GetProcessTreeTracker().RegisterProcessPolicy(policy);
+}
+
+auto PolicyEngine::LaunchWithPolicy(const Interface::ProcessPolicy& policy)
     -> std::expected<Interface::ProcessSequence, std::string> {
-  return _Selector.GetProcessTreeTracker().LaunchWithPolicy(imagePath, commandLine, policy);
+  return _Selector.GetProcessTreeTracker().LaunchWithPolicy(policy);
 }
 
 } // namespace gh::policy

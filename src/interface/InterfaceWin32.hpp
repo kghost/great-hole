@@ -3,12 +3,13 @@
 #include <concepts>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
 #include <string>
 #include <system_error>
-#include <unordered_map>
+#include <variant>
 #include <vector>
 
 #include "InterfaceCommonTypes.hpp"
@@ -66,9 +67,33 @@ struct ProcessPolicy {
     VpnEndpoint Endpoint;
   };
 
+  struct SystemOrigin {
+    ProcessSequence SourceProcess{0};
+    auto operator<=>(const SystemOrigin&) const = default;
+  };
+
+  struct ExplicitOrigin {
+    ProcessSequence SourceProcess{0};
+    auto operator<=>(const ExplicitOrigin&) const = default;
+  };
+
+  struct LaunchOrigin {
+    std::string ImagePath;
+    std::optional<std::string> CommandLine;
+    auto operator<=>(const LaunchOrigin&) const = default;
+  };
+
+  struct PathRuleOrigin {
+    std::string SourcePath;
+    auto operator<=>(const PathRuleOrigin&) const = default;
+  };
+
+  using PolicyOrigin = std::variant<SystemOrigin, ExplicitOrigin, LaunchOrigin, PathRuleOrigin>;
+
   RoutingAction Action;
   PolicyScope Scope = PolicyScope::SingleProcess;
   std::optional<Dns> DnsPolicy;
+  PolicyOrigin Origin;
 };
 
 struct WinDivertDnsConfiguration {
@@ -87,7 +112,7 @@ struct ProcessInfo {
   ProcessSequence Process{0};
   std::optional<ProcessSequence> ParentProcess{0};
   ProcessId InfoProcessId{0};
-  std::optional<ProcessPolicy> Policy;
+  std::optional<std::shared_ptr<const ProcessPolicy>> Policy;
 };
 
 enum class ServiceState : uint8_t {
@@ -140,14 +165,11 @@ public:
   virtual auto GetDnsForwarderConfiguration() -> DnsForwarderConfiguration = 0;
 
   // Policy Interface
-  virtual void ClearPathRegistry() = 0;
-  virtual void AddPathPolicy(const std::string& path, const ProcessPolicy& policy) = 0;
-  virtual void RemovePathPolicy(const std::string& path) = 0;
-  virtual auto GetAllPolicies() -> std::unordered_map<std::string, ProcessPolicy> = 0;
-  virtual auto AddProcessPolicy(ProcessSequence process, const ProcessPolicy& policy)
-      -> std::expected<void, std::string> = 0;
-  virtual auto LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                                const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string> = 0;
+  virtual auto AddPathPolicy(const ProcessPolicy& policy) -> std::expected<void, std::string> = 0;
+  virtual auto GetPathPolicies() -> std::vector<std::shared_ptr<const ProcessPolicy>> = 0;
+  virtual auto RemovePolicy(const ProcessPolicy::PolicyOrigin& origin) -> std::expected<void, std::string> = 0;
+  virtual auto AddProcessPolicy(const ProcessPolicy& policy) -> std::expected<void, std::string> = 0;
+  virtual auto LaunchWithPolicy(const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string> = 0;
   virtual auto GetFlows() -> std::vector<FlowInfo> = 0;
   virtual auto GetConnections() -> std::vector<TrackedConnectionInfo> = 0;
   virtual auto GetProcessTree() -> std::vector<ProcessInfo> = 0;

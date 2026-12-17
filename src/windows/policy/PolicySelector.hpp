@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 
 #include "ConnectionTracker.hpp"
 #include "FlowTracker.hpp"
@@ -21,7 +22,7 @@ public:
   auto operator=(WindowsPolicyResolverCallback&&) -> WindowsPolicyResolverCallback& = delete;
 
   [[nodiscard]] virtual auto ResolveProcessPolicy(const ConnectionTracker::ConnectionKey& key)
-      -> Interface::ProcessPolicy = 0;
+      -> std::optional<std::shared_ptr<const Interface::ProcessPolicy>> = 0;
 };
 
 class PolicySelector : public WindowsPolicyResolverCallback {
@@ -40,7 +41,7 @@ public:
   auto GetFlowTracker() -> FlowTracker& { return _FlowTracker; }
 
   [[nodiscard]] auto ResolveProcessPolicy(const ConnectionTracker::ConnectionKey& key)
-      -> Interface::ProcessPolicy override;
+      -> std::optional<std::shared_ptr<const Interface::ProcessPolicy>> override;
 
 private:
   FlowTracker _FlowTracker;

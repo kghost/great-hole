@@ -60,13 +60,11 @@ public:
   auto GetDnsForwarderConfiguration() -> DnsForwarderConfiguration override;
 
   // Policy Interface
-  void ClearPathRegistry() override;
-  void AddPathPolicy(const std::string& path, const ProcessPolicy& policy) override;
-  void RemovePathPolicy(const std::string& path) override;
-  auto GetAllPolicies() -> std::unordered_map<std::string, ProcessPolicy> override;
-  auto AddProcessPolicy(ProcessSequence process, const ProcessPolicy& policy) -> std::expected<void, std::string> override;
-  auto LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                        const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string> override;
+  auto AddPathPolicy(const ProcessPolicy& policy) -> std::expected<void, std::string> override;
+  auto GetPathPolicies() -> std::vector<std::shared_ptr<const ProcessPolicy>> override;
+  auto RemovePolicy(const ProcessPolicy::PolicyOrigin& origin) -> std::expected<void, std::string> override;
+  auto AddProcessPolicy(const ProcessPolicy& policy) -> std::expected<void, std::string> override;
+  auto LaunchWithPolicy(const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string> override;
   auto GetFlows() -> std::vector<FlowInfo> override;
   auto GetConnections() -> std::vector<TrackedConnectionInfo> override;
   auto GetProcessTree() -> std::vector<ProcessInfo> override;
@@ -274,9 +272,9 @@ auto PlatformImpl::StartVpnWinDivert(std::span<IpAddress> addresses, std::span<u
     auto dnsBridge = std::make_shared<gh::windows::dns::WinDivertDnsBridge>(
         _IoContext.get_executor(), *context.InterfaceMonitor, context.VpnSplitRule, context.DnsCacheSplitRule,
         std::move(dnsConfig), dnsCallbacks);
-    auto routingMode = std::make_unique<gh::RoutingModeWinDivert>(
-        context.PolicyEngine->GetPolicySelector(), context.VpnSplitRule, *context.InterfaceMonitor, addresses,
-        std::move(dnsBridge));
+    auto routingMode =
+        std::make_unique<gh::RoutingModeWinDivert>(context.PolicyEngine->GetPolicySelector(), context.VpnSplitRule,
+                                                   *context.InterfaceMonitor, addresses, std::move(dnsBridge));
     auto err = co_await context.Client->Start(std::move(routingMode), std::move(key), context.VpnSplitRule);
     promise.set_value(err);
     co_return;
@@ -374,66 +372,52 @@ auto PlatformImpl::GetDnsForwarderConfiguration() -> DnsForwarderConfiguration {
   return future.get();
 }
 
-void PlatformImpl::ClearPathRegistry() {
-  std::promise<void> promise;
-  auto future = promise.get_future();
-  _TaskQueue.Push([&promise](auto& context) -> Omni::Fiber::Coroutine<void> {
-    context.PolicyEngine->ClearPathRegistry();
-    promise.set_value();
-    co_return;
-  });
-  future.get();
-}
-
-void PlatformImpl::AddPathPolicy(const std::string& path, const ProcessPolicy& policy) {
-  std::promise<void> promise;
-  auto future = promise.get_future();
-  _TaskQueue.Push([&promise, path, policy](auto& context) -> Omni::Fiber::Coroutine<void> {
-    context.PolicyEngine->AddPathPolicy(path, policy);
-    promise.set_value();
-    co_return;
-  });
-  future.get();
-}
-
-void PlatformImpl::RemovePathPolicy(const std::string& path) {
-  std::promise<void> promise;
-  auto future = promise.get_future();
-  _TaskQueue.Push([&promise, path](auto& context) -> Omni::Fiber::Coroutine<void> {
-    context.PolicyEngine->RemovePathPolicy(path);
-    promise.set_value();
-    co_return;
-  });
-  future.get();
-}
-
-auto PlatformImpl::GetAllPolicies() -> std::unordered_map<std::string, ProcessPolicy> {
-  std::promise<std::unordered_map<std::string, ProcessPolicy>> promise;
-  auto future = promise.get_future();
-  _TaskQueue.Push([&promise](auto& context) -> Omni::Fiber::Coroutine<void> {
-    promise.set_value(context.PolicyEngine->GetAllPolicies());
-    co_return;
-  });
-  return future.get();
-}
-
-auto PlatformImpl::AddProcessPolicy(ProcessSequence process, const ProcessPolicy& policy)
-    -> std::expected<void, std::string> {
+auto PlatformImpl::AddPathPolicy(const ProcessPolicy& policy) -> std::expected<void, std::string> {
   std::promise<std::expected<void, std::string>> promise;
   auto future = promise.get_future();
-  _TaskQueue.Push([&promise, process, policy](auto& context) -> Omni::Fiber::Coroutine<void> {
-    promise.set_value(context.PolicyEngine->AddProcessPolicy(process, policy));
+  _TaskQueue.Push([&promise, policy](auto& context) -> Omni::Fiber::Coroutine<void> {
+    promise.set_value(context.PolicyEngine->AddPathPolicy(policy));
     co_return;
   });
   return future.get();
 }
 
-auto PlatformImpl::LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                                    const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string> {
+auto PlatformImpl::GetPathPolicies() -> std::vector<std::shared_ptr<const ProcessPolicy>> {
+  std::promise<std::vector<std::shared_ptr<const ProcessPolicy>>> promise;
+  auto future = promise.get_future();
+  _TaskQueue.Push([&promise](auto& context) -> Omni::Fiber::Coroutine<void> {
+    auto policies = context.PolicyEngine->GetPathPolicies();
+    promise.set_value(std::move(policies));
+    co_return;
+  });
+  return future.get();
+}
+
+auto PlatformImpl::RemovePolicy(const ProcessPolicy::PolicyOrigin& origin) -> std::expected<void, std::string> {
+  std::promise<std::expected<void, std::string>> promise;
+  auto future = promise.get_future();
+  _TaskQueue.Push([&promise, origin](auto& context) -> Omni::Fiber::Coroutine<void> {
+    promise.set_value(context.PolicyEngine->RemovePolicy(origin));
+    co_return;
+  });
+  return future.get();
+}
+
+auto PlatformImpl::AddProcessPolicy(const ProcessPolicy& policy) -> std::expected<void, std::string> {
+  std::promise<std::expected<void, std::string>> promise;
+  auto future = promise.get_future();
+  _TaskQueue.Push([&promise, policy](auto& context) -> Omni::Fiber::Coroutine<void> {
+    promise.set_value(context.PolicyEngine->AddProcessPolicy(policy));
+    co_return;
+  });
+  return future.get();
+}
+
+auto PlatformImpl::LaunchWithPolicy(const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string> {
   std::promise<std::expected<ProcessSequence, std::string>> promise;
   auto future = promise.get_future();
-  _TaskQueue.Push([&promise, imagePath, commandLine, policy](auto& context) -> Omni::Fiber::Coroutine<void> {
-    promise.set_value(context.PolicyEngine->LaunchWithPolicy(imagePath, commandLine, policy));
+  _TaskQueue.Push([&promise, policy](auto& context) -> Omni::Fiber::Coroutine<void> {
+    promise.set_value(context.PolicyEngine->LaunchWithPolicy(policy));
     co_return;
   });
   return future.get();

@@ -32,9 +32,10 @@ namespace {
 
 class StubPolicyResolver : public policy::WindowsPolicyResolverCallback {
 public:
-  Interface::ProcessPolicy NextPolicy{.Action = Interface::ByPassRoute{}};
+  std::optional<std::shared_ptr<const Interface::ProcessPolicy>> NextPolicy;
 
-  auto ResolveProcessPolicy(const ConnectionTracker::ConnectionKey& /*key*/) -> Interface::ProcessPolicy override {
+  auto ResolveProcessPolicy(const ConnectionTracker::ConnectionKey& /*key*/)
+      -> std::optional<std::shared_ptr<const Interface::ProcessPolicy>> override {
     return NextPolicy;
   }
 };
@@ -97,7 +98,10 @@ TEST(RoutingModeWinDivertTest, WinDivertModeSnatAndInputDrop) {
   StubAddressMonitor addrMonitor;
   auto splitRule = std::make_shared<SplitRule>();
   auto session = MakeTestSession();
-  resolver.NextPolicy = Interface::ProcessPolicy{.Action = Interface::EndpointRoute{.Endpoint = session}};
+  resolver.NextPolicy = std::make_shared<const Interface::ProcessPolicy>(Interface::ProcessPolicy{
+      .Action = Interface::EndpointRoute{.Endpoint = session},
+      .Origin = Interface::ProcessPolicy::ExplicitOrigin{.SourceProcess = 1},
+  });
 
   // Without tunnel IPs -> Discard
   RoutingModeWinDivert emptyMode(resolver, splitRule, addrMonitor, {});
@@ -157,7 +161,10 @@ TEST(RoutingModeWinDivertTest, WinDivertModeDnsForwardRouteAndLocalSubnet) {
 
   RoutingModeWinDivert mode(resolver, splitRule, addrMonitor, {});
   mode.AttachConnectionTracker(tracker);
-  resolver.NextPolicy = Interface::ProcessPolicy{.Action = Interface::DnsForwardRoute{.Listener = dnsListener}};
+  resolver.NextPolicy = std::make_shared<const Interface::ProcessPolicy>(Interface::ProcessPolicy{
+      .Action = Interface::DnsForwardRoute{.Listener = dnsListener},
+      .Origin = Interface::ProcessPolicy::ExplicitOrigin{.SourceProcess = 1},
+  });
 
   // 1. LAN subnet IPv4 UDP:53 -> Result::Normal with Mark::DnsForward (no SNAT)
   const auto lanSrc4 = boost::asio::ip::make_address_v4("192.168.1.10");
@@ -210,7 +217,10 @@ TEST(RoutingModeWinDivertTest, WinDivertModeUnsupportedPacketBypass) {
   };
   RoutingModeWinDivert mode(resolver, splitRule, addrMonitor, addrs);
   mode.AttachConnectionTracker(tracker);
-  resolver.NextPolicy = Interface::ProcessPolicy{.Action = Interface::EndpointRoute{.Endpoint = session}};
+  resolver.NextPolicy = std::make_shared<const Interface::ProcessPolicy>(Interface::ProcessPolicy{
+      .Action = Interface::EndpointRoute{.Endpoint = session},
+      .Origin = Interface::ProcessPolicy::ExplicitOrigin{.SourceProcess = 1},
+  });
 
   // Unicast ICMPv6 Neighbor Solicitation (Type 135) to link-local gateway fe80::1 -> Result::Bypass (no mark)
   Packet ndpPacket(64);
@@ -257,7 +267,7 @@ TEST(RoutingModeWinDivertTest, WinDivertModeProcessDnsFullNatAndFallback) {
   RoutingModeWinDivert mode(resolver, splitRule, addrMonitor, addrs, dnsBridge);
   mode.AttachConnectionTracker(tracker);
 
-  resolver.NextPolicy = Interface::ProcessPolicy{
+  resolver.NextPolicy = std::make_shared<const Interface::ProcessPolicy>(Interface::ProcessPolicy{
       .Action = Interface::EndpointRoute{.Endpoint = dataSession},
       .Scope = Interface::ProcessPolicy::PolicyScope::SingleProcess,
       .DnsPolicy = Interface::ProcessPolicy::Dns{
@@ -265,7 +275,8 @@ TEST(RoutingModeWinDivertTest, WinDivertModeProcessDnsFullNatAndFallback) {
           .Ip6DnsServers = {},
           .Endpoint = dnsSession,
       },
-  };
+      .Origin = Interface::ProcessPolicy::ExplicitOrigin{.SourceProcess = 1},
+  });
 
   // System IPv4 DNS :53 -> FullNat4 to 1.1.1.1 via dnsSession
   auto sysDns4Key = ConnectionTracker::Ip4UdpKey{
@@ -304,4 +315,12 @@ TEST(RoutingModeWinDivertTest, WinDivertModeProcessDnsFullNatAndFallback) {
   auto v6FallbackMark = std::dynamic_pointer_cast<VpnClient::Mark>(v6FallbackAct->Mark);
   ASSERT_NE(v6FallbackMark, nullptr);
   EXPECT_TRUE(std::holds_alternative<VpnClient::Mark::Discard>(v6FallbackMark->GetValue()));
+
+  // Null policy from PolicyResolver -> Bypass
+  resolver.NextPolicy.reset();
+  auto nullPolicyAct = mode.SelectOutput(MakeIp4UdpKey());
+  ASSERT_TRUE(nullPolicyAct.has_value());
+  auto nullPolicyMark = std::dynamic_pointer_cast<VpnClient::Mark>(nullPolicyAct->Mark);
+  ASSERT_NE(nullPolicyMark, nullptr);
+  EXPECT_TRUE(std::holds_alternative<VpnClient::Mark::Bypass>(nullPolicyMark->GetValue()));
 }

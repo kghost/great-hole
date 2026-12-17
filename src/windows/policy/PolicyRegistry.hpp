@@ -1,8 +1,11 @@
 #pragma once
 
+#include <expected>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "InterfaceWin32.hpp"
 
@@ -20,16 +23,18 @@ public:
 
   void Clear();
 
-  void AddPathRule(const std::string& pathPattern, const Interface::ProcessPolicy& rule);
+  auto AddPathRule(const Interface::ProcessPolicy& rule) -> std::expected<void, std::string>;
   void RemovePathRule(const std::string& pathPattern);
-  [[nodiscard]] auto GetRuleForPath(const std::string& path) const -> std::optional<Interface::ProcessPolicy>;
-  [[nodiscard]] auto GetAllPolicies() const -> const std::unordered_map<std::string, Interface::ProcessPolicy>&;
+  [[nodiscard]] auto GetRuleForPath(const std::string& path) const
+      -> std::optional<std::shared_ptr<const Interface::ProcessPolicy>>;
+  [[nodiscard]] auto GetPathRules() const -> std::vector<std::shared_ptr<const Interface::ProcessPolicy>>;
 
 private:
-  std::unordered_map<std::string, Interface::ProcessPolicy> _PathRules;
+  std::unordered_map<std::string, std::shared_ptr<const Interface::ProcessPolicy>> _PathRules;
 };
 
 auto PolicyRuleToString(const Interface::ProcessPolicy& rule) -> std::string;
 auto PolicyActionToString(const Interface::RoutingAction& action) -> std::string;
+auto PolicyOriginToString(const Interface::ProcessPolicy::PolicyOrigin& origin) -> std::string;
 
 } // namespace gh::policy

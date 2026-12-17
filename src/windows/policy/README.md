@@ -117,19 +117,19 @@ A policy rule is defined by the following schema:
 The `PolicyEngine` is implemented as a `ServiceBase` subclass and exposes the following public member functions for policy registration and lifecycle management:
 
 - `Start()` / `Stop()`: Standard `ServiceBase` service controls. Starting `PolicyEngine` automatically initializes and launches both the `ProcessTreeTracker` (ETW session) and `WinDivertFlowSniffer` sub-services.
-- `ClearPathRegistry()`: Clears all registered path routing rules.
-- `AddPathPolicy(const std::string& path, const ProcessPolicy& policy)`: Registers a routing policy for a specific executable path.
-- `RemovePathPolicy(const std::string& path)`: Removes the registered policy for the given executable path.
-- `GetAllPolicies()`: Returns a map of all registered path-based policy rules.
-- `AddPidPolicy(DWORD pid, const ProcessPolicy& policy)`: Registers a dynamic policy rule for a running process.
-- `LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine, const ProcessPolicy& policy)`: Spawns a non-privileged process suspended, registers its process ID and rule with the trackers, and resumes the thread to guarantee atomic, leak-free routing.
+- `AddPathPolicy(const ProcessPolicy& policy)`: Registers a routing policy for an executable path (`policy.Origin` must hold `ProcessPolicy::PathRuleOrigin`) and re-evaluates running processes.
+- `GetPathPolicies()`: Returns a `std::vector<std::shared_ptr<const ProcessPolicy>>` containing all path policies currently stored in `PolicyRegistry`.
+- `RemovePolicy(const ProcessPolicy::PolicyOrigin& origin)`: Unified removal API supporting both `PathRuleOrigin` (removes the path rule and re-evaluates all processes) and `ExplicitOrigin` (revokes an explicit per-process binding on the live process and any orphaned descendants, then re-evaluates their subtrees). Rejects `SystemOrigin` and `LaunchOrigin`.
+- `AddProcessPolicy(const ProcessPolicy& policy)`: Registers an explicit dynamic policy rule for a running process (`policy.Origin` must hold `ProcessPolicy::ExplicitOrigin`).
+- `LaunchWithPolicy(const ProcessPolicy& policy)`: Spawns a non-privileged process suspended using `ProcessPolicy::LaunchOrigin{ImagePath, CommandLine}`, binds the policy with `ExplicitOrigin{newSeq}`, and resumes the thread to guarantee atomic, leak-free routing.
 
-Unmatched flows and processes always fall back to `ByPassRoute`.
+Unmatched flows and processes always fall back to `ByPassRoute`. Policy removal affects newly established flows only; existing tracked connections drain naturally.
 
 ---
 
-## 6. Policy Non-Collision Constraint
+## 6. Policy Precedence & Non-Collision Rules
 
-To guarantee deterministic behavior and optimize tree resolution speed:
-* **No Colliding Policies**: You must never register multiple conflicting policies within the same process tree hierarchy. Registering competing policies on ancestor and descendant processes is undefined behavior.
-* **Subtree Dominance**: A policy configured with `Scope = ProcessPolicy::PolicyScope::ProcessSubtree` dominates the entire process tree. Descendant processes always inherit the parent's subtree policy and cannot be overridden by conflicting sub-policies. Overriding a subtree policy is only supported via a bypass policy with subtree scope.
+To guarantee deterministic behavior across live updates and removals:
+* **System Policies (Highest Priority)**: Internal system bindings (`_CurrentProcess` VPN `SplitRoute` and `_DnsCacheProcess` `SplitRoute`) cannot be overridden or removed by user policies.
+* **Explicit Per-Process Policies**: Direct explicit policies (`AddProcessPolicy` / `LaunchWithPolicy`) take top user priority and override derived policies (both path rules and ancestor `ProcessSubtree` inheritance, including `_CurrentProcess`'s subtree for `LaunchWithPolicy` children). Removing an explicit policy restores inheritance from any live ancestor `ProcessSubtree` policy or matching path rule.
+* **Subtree Dominance for Path Rules**: Among derived policies, an ancestor's `ProcessSubtree` policy dominates descendant path rules. Updating a path rule from `ProcessSubtree` to `SingleProcess` or removing it immediately re-evaluates descendants (including orphaned descendants of exited parents).

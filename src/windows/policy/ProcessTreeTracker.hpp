@@ -31,7 +31,7 @@ struct ProcessNode {
   std::optional<Interface::ProcessSequence> ParentProcessSequence{0};
   Interface::ProcessId ProcessId{0};
   std::optional<std::string> ExecutablePath;
-  std::optional<Interface::ProcessPolicy> Policy;
+  std::optional<std::shared_ptr<const Interface::ProcessPolicy>> Policy;
   std::set<Interface::ProcessSequence> Children;
 };
 
@@ -53,26 +53,28 @@ public:
   auto DoWork() -> Omni::Fiber::Coroutine<void> override;
   auto DoGracefulStop() -> Omni::Fiber::Coroutine<ErrorCode> override;
 
-  auto RegisterProcessPolicy(Interface::ProcessSequence process, const Interface::ProcessPolicy& rule)
-      -> std::expected<void, std::string>;
+  auto RegisterProcessPolicy(const Interface::ProcessPolicy& rule) -> std::expected<void, std::string>;
+  auto RemovePolicy(const Interface::ProcessPolicy::PolicyOrigin& origin) -> std::expected<void, std::string>;
   void SetDnsCacheProcess(std::optional<Interface::ProcessSequence> process);
-  auto LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                        const Interface::ProcessPolicy& policy) -> std::expected<Interface::ProcessSequence, std::string>;
-  void ApplyPathRule(const std::string& imagePath, const Interface::ProcessPolicy& rule);
+  auto LaunchWithPolicy(const Interface::ProcessPolicy& policy)
+      -> std::expected<Interface::ProcessSequence, std::string>;
+  void ReevaluateAllPolicies();
 
   auto AddProcess(Interface::ProcessSequence process, Interface::ProcessSequence parentSeq, Interface::ProcessId pid,
                   std::optional<std::string> path) -> const ProcessNode&;
   void RemoveProcess(Interface::ProcessSequence process);
   void ClearAllMock();
-  auto GetPolicy(Interface::ProcessId process) -> std::optional<Interface::ProcessPolicy>;
+  auto GetPolicy(Interface::ProcessId process) -> std::optional<std::shared_ptr<const Interface::ProcessPolicy>>;
   auto GetAction(Interface::ProcessId process) -> std::optional<Interface::RoutingAction>;
   [[nodiscard]] auto GetProcessTree() const -> std::vector<Interface::ProcessInfo>;
 
 private:
   friend class ::TestProcessTreeTracker;
 
-  void EvaluatePolicyLocked(ProcessNode& node);
-  void ApplyPolicyToDescendantsLocked(const std::set<Interface::ProcessSequence>& children, const Interface::ProcessPolicy& rule);
+  [[nodiscard]] auto ResolveInheritedPolicy(const ProcessNode& node) const
+      -> std::optional<std::shared_ptr<const Interface::ProcessPolicy>>;
+  void ReevaluateNodeLocked(ProcessNode& node);
+  void ReevaluateSubtreeLocked(ProcessNode& node);
   void BuildInitialSnapshot();
   void EtwThreadProc();
   void HandleEtwEvent(PEVENT_RECORD record);
@@ -87,7 +89,7 @@ private:
   const PolicyRegistry& _Registry;
   std::weak_ptr<SplitRule> _VpnSplitRule;
   std::weak_ptr<SplitRule> _DnsCacheSplitRule;
-  Interface::ProcessSequence _CurrentProcess;
+  Interface::ProcessSequence _CurrentProcess{0};
   std::optional<Interface::ProcessSequence> _DnsCacheProcess;
 
   std::map<Interface::ProcessSequence, ProcessNode> _ProcessMap;

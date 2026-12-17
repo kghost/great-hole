@@ -15,32 +15,23 @@ PolicySelector::PolicySelector(boost::asio::any_io_executor& executor, const Pol
     : _TreeTracker(
           std::make_shared<ProcessTreeTracker>(executor, registry, std::move(vpnSplitRule), std::move(dnsCacheSplitRule))) {}
 
-auto PolicySelector::ResolveProcessPolicy(const ConnectionTracker::ConnectionKey& key) -> Interface::ProcessPolicy {
+auto PolicySelector::ResolveProcessPolicy(const ConnectionTracker::ConnectionKey& key)
+    -> std::optional<std::shared_ptr<const Interface::ProcessPolicy>> {
   auto process = _FlowTracker.GetProcessForConnection(key);
   if (process.has_value()) {
-    auto policyOpt = _TreeTracker->GetPolicy(process.value());
-    if (policyOpt.has_value()) {
-      auto resolvedPolicy = std::move(policyOpt.value());
-      if (const auto* splitRoute = std::get_if<Interface::SplitRoute>(&resolvedPolicy.Action)) {
-        resolvedPolicy.Action = SplitRule::ResolveRoute(*splitRoute, key);
-      }
+    auto policy = _TreeTracker->GetPolicy(process.value());
+    if (policy.has_value()) {
       BOOST_LOG_SEV(_Logger, boost::log::trivial::trace)
-          << "ResolveProcessPolicy: key=" << key << " process=" << process.value()
-          << " resolved to action=" << PolicyActionToString(resolvedPolicy.Action)
-          << " hasDnsPolicy=" << (resolvedPolicy.DnsPolicy.has_value() ? "true" : "false");
-      return resolvedPolicy;
-    } else {
-      BOOST_LOG_SEV(_Logger, boost::log::trivial::trace)
-          << "ResolveProcessPolicy: key=" << key << " process=" << process.value() << " - no policy found, defaulting to "
-          << PolicyActionToString(Interface::ByPassRoute{});
-      return Interface::ProcessPolicy{.Action = Interface::ByPassRoute{}};
+          << "ResolveProcessPolicy: key=" << key << " process=" << process.value() << " resolved to "
+          << PolicyRuleToString(**policy) << " hasDnsPolicy=" << ((*policy)->DnsPolicy.has_value() ? "true" : "false");
+      return policy;
     }
-  } else {
     BOOST_LOG_SEV(_Logger, boost::log::trivial::trace)
-        << "ResolveProcessPolicy: key=" << key << " - no process found, defaulting to "
-        << PolicyActionToString(Interface::ByPassRoute{});
-    return Interface::ProcessPolicy{.Action = Interface::ByPassRoute{}};
+        << "ResolveProcessPolicy: key=" << key << " process=" << process.value() << " - no policy found";
+    return std::nullopt;
   }
+  BOOST_LOG_SEV(_Logger, boost::log::trivial::trace) << "ResolveProcessPolicy: key=" << key << " - no process found";
+  return std::nullopt;
 }
 
 } // namespace gh::policy

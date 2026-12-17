@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <boost/asio.hpp>
 
@@ -33,14 +34,12 @@ public:
 
   [[nodiscard]] auto GetPolicySelector() -> PolicySelector& { return _Selector; }
 
-  void ClearPathRegistry();
-  void AddPathPolicy(const std::string& path, const Interface::ProcessPolicy& policy);
-  void RemovePathPolicy(const std::string& path);
-  [[nodiscard]] auto GetAllPolicies() const -> std::unordered_map<std::string, Interface::ProcessPolicy>;
-  auto AddProcessPolicy(Interface::ProcessSequence process, const Interface::ProcessPolicy& policy)
-      -> std::expected<void, std::string>;
-  auto LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine,
-                        const Interface::ProcessPolicy& policy) -> std::expected<Interface::ProcessSequence, std::string>;
+  auto AddPathPolicy(const Interface::ProcessPolicy& policy) -> std::expected<void, std::string>;
+  [[nodiscard]] auto GetPathPolicies() const -> std::vector<std::shared_ptr<const Interface::ProcessPolicy>>;
+  auto RemovePolicy(const Interface::ProcessPolicy::PolicyOrigin& origin) -> std::expected<void, std::string>;
+  auto AddProcessPolicy(const Interface::ProcessPolicy& policy) -> std::expected<void, std::string>;
+  auto LaunchWithPolicy(const Interface::ProcessPolicy& policy)
+      -> std::expected<Interface::ProcessSequence, std::string>;
 
 protected:
   auto DoStart() -> Omni::Fiber::Coroutine<ErrorCode> override;

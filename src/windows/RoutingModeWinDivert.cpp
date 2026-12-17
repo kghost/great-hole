@@ -106,17 +106,20 @@ auto RoutingModeWinDivert::SelectOutput(const ConnectionTracker::ConnectionKey& 
     -> std::optional<ConnectionTracker::Selector::Action> {
   using Action = ConnectionTracker::Selector::Action;
   auto policy = _PolicyResolver.ResolveProcessPolicy(key);
-  if (policy.DnsPolicy.has_value() && _DnsBridge) {
+  if (!policy.has_value()) {
+    return Action(std::make_unique<VpnClient::Mark>(VpnClient::Mark::Bypass{}));
+  }
+  if ((*policy)->DnsPolicy.has_value() && _DnsBridge) {
     auto tunIp4 =
         _NatContext.Ip4Addresses.empty() ? std::nullopt : std::optional<boost::asio::ip::address_v4>{_NatContext.Ip4Addresses[0]};
     auto tunIp6 =
         _NatContext.Ip6Addresses.empty() ? std::nullopt : std::optional<boost::asio::ip::address_v6>{_NatContext.Ip6Addresses[0]};
-    if (auto dnsAction = _DnsBridge->SelectProcessDnsAction(key, *policy.DnsPolicy, tunIp4, tunIp6);
+    if (auto dnsAction = _DnsBridge->SelectProcessDnsAction(key, *(*policy)->DnsPolicy, tunIp4, tunIp6);
         dnsAction.has_value()) {
       return dnsAction;
     }
   }
-  auto action = std::move(policy.Action);
+  auto action = (*policy)->Action;
   if (const auto* splitRoute = std::get_if<Interface::SplitRoute>(&action)) {
     action = SplitRule::ResolveRoute(*splitRoute, key);
   }

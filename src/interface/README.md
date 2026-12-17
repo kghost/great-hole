@@ -84,14 +84,13 @@ On `_WIN32`, `PlatformInterface` inherits from `PlatformInterfaceWin32`, adding 
 
 ### Routing Policy Control
 
-- **`ClearPathRegistry()`**: Removes all executable path-based routing policies.
-- **`AddPathPolicy(const std::string& path, const ProcessPolicy& policy)`**: Associates a routing policy with an executable path.
-- **`RemovePathPolicy(const std::string& path)`**: Removes the policy for a specific executable path.
-- **`GetAllPolicies() -> std::unordered_map<std::string, ProcessPolicy>`**: Returns a snapshot of all registered path policies.
-- **`AddProcessPolicy(ProcessSequence process, const ProcessPolicy& policy) -> std::expected<void, std::string>`**: Assigns a routing policy to a running process identified by its `ProcessSequence`.
-- **`LaunchWithPolicy(const std::string& imagePath, const std::optional<std::string>& commandLine, const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string>`**: Launches a new process with a routing policy attached from startup, returning its `ProcessSequence`.
+- **`AddPathPolicy(const ProcessPolicy& policy) -> std::expected<void, std::string>`**: Associates a routing policy with an executable path (`policy.Origin` must hold `ProcessPolicy::PathRuleOrigin`) and re-evaluates running processes.
+- **`GetPathPolicies() -> std::vector<std::shared_ptr<const ProcessPolicy>>`**: Returns all path policies currently registered in the policy registry.
+- **`RemovePolicy(const ProcessPolicy::PolicyOrigin& origin) -> std::expected<void, std::string>`**: Unified removal API. Removes a path policy (`PathRuleOrigin`) or revokes an explicit per-process policy (`ExplicitOrigin`, including orphaned descendants of an exited parent) and re-evaluates affected processes. Rejects `SystemOrigin` and `LaunchOrigin`.
+- **`AddProcessPolicy(const ProcessPolicy& policy) -> std::expected<void, std::string>`**: Assigns an explicit routing policy to a running process (`policy.Origin` must hold `ProcessPolicy::ExplicitOrigin`), overriding any derived path or ancestor subtree policy.
+- **`LaunchWithPolicy(const ProcessPolicy& policy) -> std::expected<ProcessSequence, std::string>`**: Launches a new process with a routing policy attached from startup (`policy.Origin` must hold `ProcessPolicy::LaunchOrigin{ImagePath, CommandLine}`), replacing `Origin` with `ExplicitOrigin{newSeq}` on bind and returning its `ProcessSequence`.
 
-Unmatched flows and processes always fall back to `ByPassRoute`.
+Unmatched flows and processes always fall back to `ByPassRoute`. Policy removal affects newly established flows only; already-tracked connections drain naturally.
 
 ### Runtime Introspection
 
@@ -123,7 +122,7 @@ On `__ANDROID__`, `PlatformInterface` inherits from `PlatformInterfaceAndroid`, 
 - On Windows (`InterfaceWin32.hpp`), the `AddressTypes` concept constrains templates to `Ip4Address` or `Ip6Address`, and `InterfaceAddress<AddressType>` pairs an `Address` with a CIDR `PrefixLength`.
 
 ### Routing Actions & Policies (`RoutingAction`, `ProcessPolicy`)
-A `RoutingAction` variant models per-flow routing decisions (and on Windows, `ProcessPolicy` in `InterfaceWin32.hpp` pairs a `RoutingAction` with a `ProcessPolicy::PolicyScope` of `SingleProcess` or `ProcessSubtree`, plus an optional `ProcessPolicy::Dns DnsPolicy` carrying `Ip4DnsServers`, `Ip6DnsServers`, and a `VpnEndpoint` for per-process system-DNS `FullNat` redirection):
+A `RoutingAction` variant models per-flow routing decisions (and on Windows, `ProcessPolicy` in `InterfaceWin32.hpp` pairs a `RoutingAction` with a `ProcessPolicy::PolicyScope` of `SingleProcess` or `ProcessSubtree`, an optional `ProcessPolicy::Dns DnsPolicy` carrying `Ip4DnsServers`, `Ip6DnsServers`, and a `VpnEndpoint` for per-process system-DNS `FullNat` redirection, and a non-optional `ProcessPolicy::PolicyOrigin Origin` variant of `SystemOrigin`, `ExplicitOrigin`, `LaunchOrigin`, or `PathRuleOrigin`):
 - `ByPassRoute`: Send traffic directly, bypassing the VPN.
 - `DiscardRoute`: Drop matching traffic.
 - `EndpointRoute`: Route traffic through a specific `VpnEndpoint`.

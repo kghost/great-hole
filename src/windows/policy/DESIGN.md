@@ -102,6 +102,17 @@ The `ProcessTreeTracker` maintains the active Windows process tree and evaluates
 - **PID Recycling Protection**:
   - > [!IMPORTANT]
     > PIDs are recycled rapidly by Windows. Nodes in `_ProcessMap` are keyed by 64-bit monotonically increasing `ProcessSequence` numbers. A secondary map `_ProcessIdMap` (`std::map<Interface::ProcessId, std::reference_wrapper<ProcessNode>>`) maintains the current active mapping from PID to `ProcessNode`. `AddProcess` updates `_ProcessIdMap` via `insert_or_assign`, and `RemoveProcess` conditionally erases from `_ProcessIdMap` only if the mapping matches the sequence being removed.
+- **Shared Policy Provenance & Top-Down Re-Evaluation**:
+  - `Interface::ProcessPolicy` embeds a non-optional `PolicyOrigin` variant (`SystemOrigin`, `ExplicitOrigin`, `LaunchOrigin`, `PathRuleOrigin`). `PolicyRegistry` and `ProcessNode` store immutable `std::shared_ptr<const Interface::ProcessPolicy>` instances so `ProcessSubtree` inheritance is a zero-copy `shared_ptr` share.
+  - Because direct explicit policies (`ExplicitOrigin{node.ProcessSequence}`) outrank all derived policies and protected system nodes (`_CurrentProcess`, `_DnsCacheProcess`) reject user explicit overrides, `ProcessNode` needs only a single `Policy` field; provenance and direct-vs-inherited status are derived directly from `Policy->Origin`.
+  - On `AddPathPolicy`, `PolicyEngine` calls `ProcessTreeTracker::ReevaluateAllPolicies()`, which walks root nodes (nodes with no live parent in `_ProcessMap`) top-down via `ReevaluateSubtreeLocked` / `ReevaluateNodeLocked` (`ResolveInheritedPolicy` then `_Registry.GetRuleForPath`) in precedence order:
+    1. Direct system (`_CurrentProcess` / `_DnsCacheProcess`),
+    2. Direct explicit (`ExplicitOrigin{node.ProcessSequence}`),
+    3. Inherited `ProcessSubtree` (from live parent, or for orphaned nodes: retain derived `SystemOrigin`/`ExplicitOrigin` until explicitly revoked, and reconcile derived `PathRuleOrigin` against `PolicyRegistry`),
+    4. Own path rule from `PolicyRegistry`,
+    5. Fallback (`std::nullopt`, mapped to `Mark::Bypass{}` in `RoutingModeWinDivert::SelectOutput`).
+  - `PolicyEngine::RemovePolicy` delegates both `PathRuleOrigin` (after erasing from `PolicyRegistry`) and `ExplicitOrigin` to `ProcessTreeTracker::RemovePolicy(origin)` (which also handles internal `SystemOrigin` removals such as `SetDnsCacheProcess`). `ProcessTreeTracker::RemovePolicy` first clears `Policy` on all nodes in `_ProcessMap` whose `Policy->Origin == origin`, and then calls `ReevaluateSubtreeLocked` on each top-most affected node (those whose parent was not also cleared) to recalculate rules top-down.
+  - Policy removal affects newly established flows only; existing `ConnectionTracker` entries drain naturally.
 
 ### 3.3. Policy Registry (`gh::policy::PolicyRegistry`)
 The `PolicyRegistry` stores user-defined rules.
@@ -109,9 +120,9 @@ The `PolicyRegistry` stores user-defined rules.
 - **Fallback Behavior**: Unmatched processes and flows always fall back to `ByPassRoute`.
 
 ### 3.4. Policy Selector (`gh::policy::PolicySelector`) & `SplitRule` (`gh::SplitRule`)
-The `PolicySelector` implements `WindowsPolicyResolverCallback` (`ResolveProcessPolicy`, returning the full `Interface::ProcessPolicy` including optional `DnsPolicy`) and coordinates policy resolution:
+The `PolicySelector` implements `WindowsPolicyResolverCallback` (`ResolveProcessPolicy`, returning `std::optional<std::shared_ptr<const Interface::ProcessPolicy>>` with non-null `shared_ptr` when present) and coordinates policy resolution:
 1. It queries `FlowTracker` for the `ProcessId` of the connection key.
-2. If the PID is found, it queries `ProcessTreeTracker::GetPolicy(pid)` for the full `ProcessPolicy` associated with that PID (preserving `DnsPolicy` across `ProcessSubtree` inheritance).
+2. If the PID is found, it returns `ProcessTreeTracker::GetPolicy(pid)` directly (`std::nullopt` when unmatched; `RoutingModeWinDivert::SelectOutput` maps `std::nullopt` to `Mark::Bypass{}` and resolves `SplitRoute`).
 3. For the VPN software process itself (`_CurrentProcess`), `ProcessTreeTracker` registers `SplitRoute` (`ProcessPolicy::PolicyScope::ProcessSubtree`) holding a `std::weak_ptr<SplitRule>` (named `"Vpn"`).
 4. For the Windows `Dnscache` service (`_DnsCacheProcess`), `PolicyEngine` runs `gh::windows::network::DnsCacheServiceMonitor` and updates `ProcessTreeTracker::SetDnsCacheProcess(seq)` on startup and whenever the `Dnscache` PID changes. `ProcessTreeTracker` binds `SplitRoute` (`ProcessPolicy::PolicyScope::SingleProcess`, holding `_DnsCacheSplitRule` named `"DnsCache"`) to `_DnsCacheProcess` (both immediately if already tracked and on `EvaluatePolicyLocked` if SCM notifies before ETW), protecting it from path-rule or user-policy overwrites.
    - *First-packet race after restart*: Because SCM notifications are asynchronous, if a restarted `Dnscache` emits a DNS packet before `DnsCacheServiceMonitor`'s notification is processed on the Boost.Asio thread, that initial flow falls back to `ByPassRoute{}`. To mitigate stale cache entries from that window without adding synchronous SCM RPCs to the `GetAction()` hot path, `PolicyEngine::UpdateDnsCachePid()` flushes the Windows DNS cache (`DnsCacheServiceMonitor::TryFlushWindowsDnsCache()`) immediately after binding the new `ProcessSequence`.
